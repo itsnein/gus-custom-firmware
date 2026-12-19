@@ -1,0 +1,77 @@
+# syntax=docker/dockerfile:1
+# Cross-compiles armv7hf Linux open-source audio endpoint binaries for GDAC/DR70 (Debian Bookworm glibc 2.36)
+#   - scream       (duncanthrax/scream, MS-PL)
+#   - squeezelite  (ralph-irving/squeezelite, GPL-3.0-or-later, ALSA + DSD + static FLAC/Vorbis/MAD codecs)
+#   - tune-bridge  (Tune-Audio/oaat v0.2.9, Apache-2.0)
+
+FROM rust:bookworm AS builder
+
+ARG SCREAM_COMMIT=d789743c248b11d1df7e5ecc546b1bc60b90cd91
+ARG SQUEEZELITE_COMMIT=b02a9ac77794c9914fa2b70caa98010e9f23cc2d
+ARG OAAT_TAG=v0.2.9
+
+RUN dpkg --add-architecture armhf \
+    && apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      cmake \
+      git \
+      pkg-config \
+      gcc-arm-linux-gnueabihf \
+      g++-arm-linux-gnueabihf \
+      libc6-dev-armhf-cross \
+      libasound2-dev:armhf \
+      libflac-dev:armhf \
+      libogg-dev:armhf \
+      libvorbis-dev:armhf \
+      libmad0-dev:armhf \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup target add armv7-unknown-linux-gnueabihf
+
+ENV PKG_CONFIG_ALLOW_CROSS=1 \
+    PKG_CONFIG_LIBDIR=/usr/lib/arm-linux-gnueabihf/pkgconfig \
+    PKG_CONFIG_PATH=/usr/lib/arm-linux-gnueabihf/pkgconfig \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc \
+    CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc
+
+WORKDIR /src
+
+# 1. Cross-compile Scream (ALSA-only, armv7hf)
+RUN git clone https://github.com/duncanthrax/scream.git scream \
+    && cd scream \
+    && git checkout "${SCREAM_COMMIT}" \
+    && mkdir -p Receivers/unix/build \
+    && cd Receivers/unix/build \
+    && CC=arm-linux-gnueabihf-gcc cmake \
+         -DCMAKE_SYSTEM_NAME=Linux \
+         -DCMAKE_SYSTEM_PROCESSOR=arm \
+         -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc \
+         -DCMAKE_BUILD_TYPE=Release \
+         .. \
+    && make -j"$(nproc)" \
+    && arm-linux-gnueabihf-strip scream \
+    && install -Dm755 scream /out/scream
+
+# 2. Cross-compile Squeezelite (ALSA + DSD + static FLAC/Vorbis/Ogg/MAD codecs, armv7hf)
+RUN git clone https://github.com/ralph-irving/squeezelite.git squeezelite \
+    && cd squeezelite \
+    && git checkout "${SQUEEZELITE_COMMIT}" \
+    && make -j"$(nproc)" \
+         CC=arm-linux-gnueabihf-gcc \
+         CFLAGS="-O2 -Wall -fPIC -I/usr/include -I/usr/include/arm-linux-gnueabihf" \
+         OPTS="-DDSD -DNO_FAAD -DNO_MPG123 -DLINKALL" \
+         LDADD="/usr/lib/arm-linux-gnueabihf/libFLAC.a /usr/lib/arm-linux-gnueabihf/libvorbisfile.a /usr/lib/arm-linux-gnueabihf/libvorbis.a /usr/lib/arm-linux-gnueabihf/libogg.a /usr/lib/arm-linux-gnueabihf/libmad.a" \
+         LDFLAGS="-lasound -lpthread -lm -lrt -ldl" \
+    && arm-linux-gnueabihf-strip squeezelite \
+    && install -Dm755 squeezelite /out/squeezelite
+
+# 3. Cross-compile OAAT Tune Bridge (v0.2.9, armv7hf)
+RUN git clone --depth 1 --branch "${OAAT_TAG}" https://github.com/Tune-Audio/oaat.git oaat \
+    && cd oaat \
+    && cargo build --release --target armv7-unknown-linux-gnueabihf --bin tune-bridge \
+    && arm-linux-gnueabihf-strip target/armv7-unknown-linux-gnueabihf/release/tune-bridge \
+    && install -Dm755 target/armv7-unknown-linux-gnueabihf/release/tune-bridge /out/tune-bridge
+
+FROM scratch AS export
+COPY --from=builder /out/scream /scream
+COPY --from=builder /out/squeezelite /squeezelite
+COPY --from=builder /out/tune-bridge /tune-bridge

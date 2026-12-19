@@ -1,0 +1,12 @@
+# syntax=docker/dockerfile:1
+# Lightweight Linux environment with squashfs-tools + xz-utils + Python 3
+# Used on macOS/Windows (or hosts without mksquashfs) to repack & verify SquashFS images cleanly.
+
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3 \
+      squashfs-tools \
+      xz-utils \
+      ca-certificates \
+    && rm -rf /var/lib/apt/lists/*

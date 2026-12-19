@@ -1,0 +1,331 @@
+/* Native-matched CelMusperOS 5.1.0 (GDAC) service-card & settings-card styles */
+#cm-cmt-card-wrap {
+  display: contents;
+}
+
+#cm-extra-cards-wrap {
+  display: contents;
+}
+
+.cm-r30-card-group {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+}
+
+.cm-r30-card {
+  grid-column: 1 / -1;
+  background: var(--card-bg, #ffffff);
+  border: 1px solid #e9ecef;
+  border-radius: 12px;
+  padding: 18px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 76px;
+  box-sizing: border-box;
+  transition: all 0.3s ease;
+}
+
+.cm-r30-card.alt {
+  background: linear-gradient(135deg, rgba(4, 118, 78, 0.05), rgba(5, 143, 94, 0.08));
+  border-color: rgba(4, 118, 78, 0.14);
+}
+
+.cm-r30-card:hover {
+  box-shadow: 0 4px 12px rgba(4, 118, 78, 0.12);
+  border-color: var(--primary, #04764e);
+  transform: translateX(4px);
+}
+
+.cm-r30-card.alt:hover {
+  background: linear-gradient(135deg, rgba(4, 118, 78, 0.08), rgba(5, 143, 94, 0.12));
+}
+
+.cm-r30-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1;
+  min-width: 0;
+}
+
+.cm-r30-card.has-config .cm-r30-left {
+  cursor: pointer;
+}
+
+.cm-r30-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(4, 118, 78, 0.12);
+  color: var(--primary, #04764e);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cm-r30-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cm-r30-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary, #1b1b1b);
+  line-height: 1.3;
+}
+
+.cm-r30-sub {
+  font-size: 13px;
+  color: var(--text-secondary, #6c757d);
+  line-height: 1.3;
+}
+
+.cm-r30-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.cm-r30-chevron {
+  background: none;
+  border: none;
+  color: var(--text-secondary, #6c757d);
+  font-size: 20px;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: transform 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.cm-r30-chevron:hover {
+  color: var(--primary, #04764e);
+  background: rgba(4, 118, 78, 0.08);
+}
+
+.cm-r30-chevron.open {
+  transform: rotate(90deg);
+  color: var(--primary, #04764e);
+}
+
+.cm-r30-switch {
+  position: relative;
+  display: inline-block;
+  width: 50px;
+  height: 28px;
+  border-radius: 28px;
+  border: none;
+  background: #ced4da;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.25s ease;
+}
+
+.cm-r30-switch.on {
+  background: var(--primary, #04764e);
+}
+
+.cm-r30-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cm-r30-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 0.25s ease;
+}
+
+.cm-r30-switch.on::after {
+  transform: translateX(22px);
+}
+
+.cm-drawer {
+  margin-top: -6px;
+  padding: 16px 20px;
+  border-radius: 0 0 12px 12px;
+  background: var(--card-bg, #ffffff);
+  border: 1px solid #e9ecef;
+  border-top: none;
+}
+
+.cm-drawer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.cm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--gray-700, #495057);
+}
+
+.cm-field-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding-top: 18px;
+}
+
+.cm-r30-setting-card {
+  grid-column: 1 / -1;
+  background: var(--card-bg, #ffffff);
+  border: 1px solid #e9ecef;
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: var(--shadow-sm, 0 2px 4px rgba(0, 0, 0, 0.04));
+  color: var(--text-primary, #1b1b1b);
+}
+
+.cm-setting-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.cm-setting-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary, #1b1b1b);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cm-setting-sub {
+  font-size: 12.5px;
+  color: var(--text-secondary, #6c757d);
+  margin-bottom: 12px;
+  line-height: 1.45;
+}
+
+.cm-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 500;
+  background: var(--primary-light, rgba(4, 118, 78, 0.1));
+  color: var(--primary, #04764e);
+}
+
+.cm-select,
+.cm-input-wide,
+.cm-input {
+  padding: 8px 10px;
+  font-size: 13px;
+  border-radius: 8px;
+  border: 1px solid var(--input-border, #dee2e6);
+  background: var(--input-bg, #ffffff);
+  color: var(--text-primary, #1b1b1b);
+}
+
+.cm-select,
+.cm-input-wide {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.cm-r30-setting-card .cm-select {
+  width: auto;
+  max-width: 100%;
+}
+
+.cm-input {
+  width: 110px;
+}
+
+.cm-mtu-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.cm-drawer-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cm-btn-primary {
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
+  border: none;
+  background: var(--primary, #04764e);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.cm-btn-primary:hover:not(:disabled) {
+  background: var(--primary-hover, #058f5e);
+}
+
+.cm-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.cm-status-msg,
+.cm-drawer-msg {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--primary, #04764e);
+  min-height: 16px;
+}
+
+.cm-drawer-msg {
+  margin-top: 0;
+}
+
+.cm-status-msg.error,
+.cm-drawer-msg.error {
+  color: var(--danger, #cc0d39);
+}
+
+.cm-cmt-return-btn {
+  margin-top: 12px;
+  padding: 10px 22px;
+  font-size: 14px;
+  font-weight: 500;
+  border-radius: 999px;
+  border: 1px solid var(--primary, #04764e);
+  background: transparent;
+  color: var(--primary, #04764e);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.cm-cmt-return-btn:hover {
+  background: var(--primary, #04764e);
+  color: #ffffff;
+}
+
+.cm-stock-hidden {
+  display: none !important;
+}

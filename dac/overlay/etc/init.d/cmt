@@ -1,0 +1,104 @@
+#!/bin/bash
+#
+# SysV init script for independent CelMusper Transport (CMT)
+# Starts/stops /celmusper/bin/celmusper-transport WITHOUT stopping other audio services
+# and WITHOUT writing /run/cmsp_active (so the Web UI stays on the normal dashboard).
+#
+
+### BEGIN INIT INFO
+# Provides:          cmt
+# Required-Start:    $network
+# Required-Stop:     $network
+# Default-Start:     S
+# Default-Stop:      0 1 6
+# Short-Description: CelMusper Transport (independent mode)
+### END INIT INFO
+
+source "/celmusper/sbin/utils/config_utils.sh" 2>/dev/null || true
+source "/celmusper/sbin/utils/platform_utils.sh" 2>/dev/null || true
+
+DAEMON=/celmusper/bin/celmusper-transport
+PIDFILE=/run/celmusper_transport.pid
+CTL_PORT=5700
+NAME=cmt
+
+is_running() {
+    local pid exe
+    [ -f "$PIDFILE" ] || return 1
+    pid=$(cat "$PIDFILE" 2>/dev/null)
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
+    [ "$exe" = "$(readlink -f "$DAEMON")" ] && kill -0 "$pid" 2>/dev/null
+}
+
+case "$1" in
+    start)
+        if is_running; then
+            echo "$NAME already running"
+            exit 0
+        fi
+        [ -x "$DAEMON" ] || { echo "$NAME: missing $DAEMON"; exit 1; }
+
+        uuid=$(_ini_get /musicapps/model/device.conf Device uuid 2>/dev/null)
+        [ -z "$uuid" ] && { echo "$NAME: missing device.conf uuid"; exit 1; }
+
+        tname=$(get_celmusperos_value "hostname" 2>/dev/null)
+        [ -z "$tname" ] && tname=$(hostname 2>/dev/null)
+        [ -z "$tname" ] && tname="CelMusperOS Transport"
+
+        MMAP=$(get_celcast_value "audio" "mmap" 2>/dev/null)
+        REALTIME=$(get_celcast_value "audio" "realtime" 2>/dev/null)
+        RT_PRIO=$(get_celcast_value "audio" "rt_priority" 2>/dev/null)
+        MLOCK=$(get_celcast_value "audio" "mlockall" 2>/dev/null)
+        CPU_CORE=$(get_model_value "play_cpu_core" 2>/dev/null)
+
+        ARGS=(--device-uuid "$uuid" --daemon --ctl-port "$CTL_PORT" --pidfile "$PIDFILE" --transport-name "$tname")
+        [ -n "$MMAP" ]     && ARGS+=(--mmap "$MMAP")
+        [ -n "$MLOCK" ]    && ARGS+=(--mlockall "$MLOCK")
+        [ -n "$CPU_CORE" ] && ARGS+=(--cpu_core "$CPU_CORE")
+        if [ "$REALTIME" = "true" ] || [ "$REALTIME" = "1" ] || [ "$REALTIME" = "yes" ]; then
+            [ -n "$RT_PRIO" ] && ARGS+=(--rt_priority "$RT_PRIO")
+        fi
+
+        sysctl -w net.ipv4.udp_mem="65536 87381 131072" net.core.rmem_max=73400320 >/dev/null 2>&1 || true
+
+        printf "Starting %s: " "$NAME"
+        "$DAEMON" "${ARGS[@]}" > /var/log/celmusper-transport.log 2>&1 < /dev/null
+        for _ in 1 2 3 4 5; do
+            is_running && break
+            sleep 0.1
+        done
+        if is_running; then
+            echo "OK"
+            exit 0
+        else
+            echo "FAIL"
+            exit 1
+        fi
+        ;;
+    stop)
+        printf "Stopping %s: " "$NAME"
+        /celmusper/sbin/utils/transport_stop.sh >/dev/null 2>&1 || true
+        rm -f "$PIDFILE" /run/cmsp_active
+        echo "OK"
+        ;;
+    restart)
+        $0 stop
+        sleep 1
+        $0 start
+        ;;
+    status)
+        if is_running; then
+            echo "$NAME is running"
+            exit 0
+        else
+            echo "$NAME is not running"
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac
+exit 0

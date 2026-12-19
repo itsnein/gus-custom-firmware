@@ -1,0 +1,276 @@
+#!/bin/bash
+#
+# endpoint_extra_ctl.sh — Configuration API for Scream and OAAT (tune-bridge) endpoints
+#
+# Invoked via POST /api/action?action=/celmusper/sbin/home/endpoint_extra_ctl.sh
+# Stdin JSON:
+#   {"op":"get_config"}
+#   {"op":"save_scream","device":"hw:0,0","mode":"multicast","group":"239.255.77.77","port":"4010","latency":"50","iface":"eno1"}
+#   {"op":"save_oaat","name":"Gustard S26","audio_device":"sysdefault:CARD=Output","dsd":"0","port":"9740"}
+
+source "/celmusper/sbin/utils/platform_utils.sh"
+source "/celmusper/sbin/utils/json_utils.sh"
+
+SCREAM_CONF="/musicapps/celmusper/etc/scream.conf"
+OAAT_CONF="/musicapps/celmusper/etc/oaat.conf"
+
+JSON_INPUT=$(cat)
+OP=$(get_json_value "$JSON_INPUT" "op")
+[ -z "$OP" ] && OP="get_config"
+
+json_esc() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/ }"
+    s="${s//$'\r'/}"
+    printf '%s' "$s"
+}
+
+sanitize_val() {
+    printf '%s' "$1" | tr -d '\r\n`$;|'
+}
+
+read_scream_conf() {
+    sc_device="plughw:0,0"
+    sc_mode="multicast"
+    sc_group="239.255.77.77"
+    sc_port="4010"
+    sc_latency="50"
+    sc_iface="eno1"
+    if [ -f "$SCREAM_CONF" ]; then
+        while IFS='=' read -r k v; do
+            k="${k%%#*}"
+            k="${k//[[:space:]]/}"
+            [ -z "$k" ] && continue
+            v="${v%$'\r'}"
+            case "$k" in
+                device)  [ -n "$v" ] && sc_device="$v" ;;
+                mode)    [ -n "$v" ] && sc_mode="$v" ;;
+                group)   [ -n "$v" ] && sc_group="$v" ;;
+                port)    [ -n "$v" ] && sc_port="$v" ;;
+                latency) [ -n "$v" ] && sc_latency="$v" ;;
+                iface)   sc_iface="$v" ;;
+            esac
+        done < "$SCREAM_CONF"
+    fi
+}
+
+read_oaat_conf() {
+    oa_name="Gustard S26"
+    oa_device=""
+    oa_dsd="0"
+    oa_port="9740"
+    if [ -f "$OAAT_CONF" ]; then
+        while IFS='=' read -r k v; do
+            k="${k%%#*}"
+            k="${k//[[:space:]]/}"
+            [ -z "$k" ] && continue
+            v="${v%$'\r'}"
+            case "$k" in
+                name)         [ -n "$v" ] && oa_name="$v" ;;
+                audio_device) oa_device="$v" ;;
+                dsd)          [ -n "$v" ] && oa_dsd="$v" ;;
+                port)         [ -n "$v" ] && oa_port="$v" ;;
+            esac
+        done < "$OAAT_CONF"
+    fi
+}
+
+friendly_card_name() {
+    local card="$1"
+    local longname name
+    longname=$(grep -A1 "^[ ]*${card} \[" /proc/asound/cards 2>/dev/null | tail -1 \
+        | sed -nE 's|^[[:space:]]+(.*) at usb-.*|\1|p')
+    if [ -n "$longname" ]; then
+        name=$(echo "$longname" | awk '{
+            n = split($0, t, " ")
+            if (n >= 2 && t[1] == t[2]) {
+                out = t[2]
+                for (i = 3; i <= n; i++) out = out " " t[i]
+                print out
+            } else {
+                print $0
+            }
+        }')
+    fi
+    if [ -z "$name" ]; then
+        name=$(aplay -l 2>/dev/null | sed -n "s/^card ${card}: [^[]*\[\([^]]*\)\].*/\1/p" | head -1)
+    fi
+    [ -z "$name" ] && name="Audio Card ${card}"
+    printf '%s' "$name"
+}
+
+build_alsa_devices_json() {
+    local items="" first=1 line card dev label id usb_idx=0
+    while IFS= read -r line; do
+        case "$line" in
+            card\ *)
+                card=$(echo "$line" | sed -n 's/^card \([0-9][0-9]*\):.*/\1/p')
+                dev=$(echo "$line" | sed -n 's/.*device \([0-9][0-9]*\):.*/\1/p')
+                if [ -n "$card" ] && [ -n "$dev" ]; then
+                    label=$(friendly_card_name "$card")
+                    if [ "$card" != "0" ]; then
+                        usb_idx=$((usb_idx + 1))
+                        label="USB${usb_idx} — ${label}"
+                    fi
+                    id="plughw:${card},${dev}"
+                    if [ "$first" -eq 0 ]; then items="${items},"; fi
+                    items="${items}{\"id\":\"$(json_esc "$id")\",\"label\":\"$(json_esc "$label")\"}"
+                    first=0
+                fi
+                ;;
+        esac
+    done < <(aplay -l 2>/dev/null)
+    if [ "$first" -eq 1 ]; then
+        items='{"id":"plughw:0,0","label":"Gustard Digital Output"}'
+    fi
+    printf '[%s]' "$items"
+}
+
+build_oaat_devices_json() {
+    local items='{"id":"","label":"Auto (Default Output)"}'
+    local in_names=0 line trimmed card_id card_num label usb_idx=0
+    if [ -x /celmusper/bin/tune-bridge ]; then
+        while IFS= read -r line; do
+            case "$line" in
+                *"Usable names for --audio-device"*)
+                    in_names=1
+                    continue
+                    ;;
+            esac
+            if [ "$in_names" -eq 1 ]; then
+                trimmed=$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+                [ -z "$trimmed" ] && continue
+                card_id=$(echo "$trimmed" | sed -n 's/.*CARD=\([^,:]*\).*/\1/p')
+                label="$trimmed"
+                if [ -n "$card_id" ]; then
+                    card_num=$(grep -E "^[ ]*[0-9]+ \[${card_id}[ ]*\]" /proc/asound/cards 2>/dev/null | awk '{print $1}' | head -1)
+                    if [ -n "$card_num" ]; then
+                        label=$(friendly_card_name "$card_num")
+                        if [ "$card_num" != "0" ]; then
+                            usb_idx=$((usb_idx + 1))
+                            label="USB${usb_idx} — ${label}"
+                        fi
+                    fi
+                fi
+                items="${items},{\"id\":\"$(json_esc "$trimmed")\",\"label\":\"$(json_esc "$label")\"}"
+            fi
+        done < <(/celmusper/bin/tune-bridge endpoint --list-devices 2>/dev/null)
+    fi
+    printf '[%s]' "$items"
+}
+
+emit_config() {
+    local ok="$1" msg="$2"
+    read_scream_conf
+    read_oaat_conf
+    local alsa_json oaat_json
+    alsa_json=$(build_alsa_devices_json)
+    oaat_json=$(build_oaat_devices_json)
+
+    cat <<EOF
+{
+  "success": ${ok},
+  "message": "$(json_esc "$msg")",
+  "scream": {
+    "device": "$(json_esc "$sc_device")",
+    "mode": "$(json_esc "$sc_mode")",
+    "group": "$(json_esc "$sc_group")",
+    "port": "$(json_esc "$sc_port")",
+    "latency": "$(json_esc "$sc_latency")",
+    "iface": "$(json_esc "$sc_iface")"
+  },
+  "oaat": {
+    "name": "$(json_esc "$oa_name")",
+    "audio_device": "$(json_esc "$oa_device")",
+    "dsd": "$(json_esc "$oa_dsd")",
+    "port": "$(json_esc "$oa_port")"
+  },
+  "alsa_devices": ${alsa_json},
+  "oaat_devices": ${oaat_json}
+}
+EOF
+}
+
+case "$OP" in
+    get_config)
+        emit_config true "OK"
+        ;;
+    save_scream)
+        read_scream_conf
+        n_device=$(sanitize_val "$(get_json_value "$JSON_INPUT" "device")")
+        n_mode=$(sanitize_val "$(get_json_value "$JSON_INPUT" "mode")")
+        n_group=$(sanitize_val "$(get_json_value "$JSON_INPUT" "group")")
+        n_port=$(sanitize_val "$(get_json_value "$JSON_INPUT" "port")")
+        n_latency=$(sanitize_val "$(get_json_value "$JSON_INPUT" "latency")")
+        n_iface=$(sanitize_val "$(get_json_value "$JSON_INPUT" "iface")")
+
+        [ -z "$n_device" ] && n_device="$sc_device"
+        [ "$n_mode" != "unicast" ] && n_mode="multicast"
+        [ -z "$n_group" ] && n_group="$sc_group"
+        [ -z "$n_port" ] && n_port="$sc_port"
+        [ -z "$n_latency" ] && n_latency="$sc_latency"
+
+        if ! [[ "$n_port" =~ ^[0-9]+$ ]] || [ "$n_port" -lt 1024 ] || [ "$n_port" -gt 65535 ]; then
+            emit_config false "Invalid Scream port (must be 1024-65535)"
+            exit 0
+        fi
+        if ! [[ "$n_latency" =~ ^[0-9]+$ ]] || [ "$n_latency" -lt 10 ] || [ "$n_latency" -gt 500 ]; then
+            emit_config false "Invalid Scream latency (must be 10-500 ms)"
+            exit 0
+        fi
+
+        mkdir -p /musicapps/celmusper/etc
+        cat > "$SCREAM_CONF" <<EOF
+device=${n_device}
+mode=${n_mode}
+group=${n_group}
+port=${n_port}
+latency=${n_latency}
+iface=${n_iface}
+EOF
+        sync
+        if cel_is_active scream; then
+            cel_restart scream
+            emit_config true "Scream settings saved and service restarted"
+        else
+            emit_config true "Scream settings saved"
+        fi
+        ;;
+    save_oaat)
+        read_oaat_conf
+        n_name=$(sanitize_val "$(get_json_value "$JSON_INPUT" "name")")
+        n_device=$(sanitize_val "$(get_json_value "$JSON_INPUT" "audio_device")")
+        n_dsd=$(sanitize_val "$(get_json_value "$JSON_INPUT" "dsd")")
+        n_port=$(sanitize_val "$(get_json_value "$JSON_INPUT" "port")")
+
+        [ -z "$n_name" ] && n_name="Gustard S26"
+        [ "$n_dsd" != "1" ] && n_dsd="0"
+        [ -z "$n_port" ] && n_port="$oa_port"
+
+        if ! [[ "$n_port" =~ ^[0-9]+$ ]] || [ "$n_port" -lt 1024 ] || [ "$n_port" -gt 65535 ]; then
+            emit_config false "Invalid OAAT port (must be 1024-65535)"
+            exit 0
+        fi
+
+        mkdir -p /musicapps/celmusper/etc
+        cat > "$OAAT_CONF" <<EOF
+name=${n_name}
+audio_device=${n_device}
+dsd=${n_dsd}
+port=${n_port}
+EOF
+        sync
+        if cel_is_active oaat; then
+            cel_restart oaat
+            emit_config true "OAAT settings saved and service restarted"
+        else
+            emit_config true "OAAT settings saved"
+        fi
+        ;;
+    *)
+        emit_config false "Unknown op: ${OP}"
+        ;;
+esac
+exit 0

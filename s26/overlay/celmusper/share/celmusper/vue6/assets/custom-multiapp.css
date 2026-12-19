@@ -1,0 +1,378 @@
+/* Custom Independent Music Services panel for CelMusperOS 6.0.0-custom */
+#cm-multiapp-panel {
+  margin: 0 0 24px 0;
+  padding: 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e5e7eb;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+#cm-multiapp-panel .cm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+#cm-multiapp-panel .cm-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #f9fafb;
+}
+
+#cm-multiapp-panel .cm-subtitle {
+  font-size: 12px;
+  color: #9ca3af;
+  margin-bottom: 14px;
+  line-height: 1.45;
+}
+
+#cm-multiapp-panel .cm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+#cm-multiapp-panel .cm-btn {
+  padding: 5px 11px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e5e7eb;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+#cm-multiapp-panel .cm-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+#cm-multiapp-panel .cm-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#cm-multiapp-panel .cm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#cm-multiapp-panel .cm-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+#cm-multiapp-panel .cm-card.is-active {
+  border-color: rgba(56, 152, 236, 0.65);
+  background: rgba(56, 152, 236, 0.08);
+}
+
+#cm-multiapp-panel .cm-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+}
+
+#cm-multiapp-panel .cm-card.has-settings .cm-card-info {
+  cursor: pointer;
+}
+
+#cm-multiapp-panel .cm-card.has-settings:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+#cm-multiapp-panel .cm-card-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+#cm-multiapp-panel .cm-chevron {
+  background: none;
+  border: none;
+  color: #9ca3af;
+  font-size: 18px;
+  line-height: 1;
+  padding: 4px 6px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+#cm-multiapp-panel .cm-chevron:hover {
+  color: #f9fafb;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+#cm-multiapp-panel .cm-chevron.open {
+  transform: rotate(90deg);
+  color: #93c5fd;
+}
+
+#cm-multiapp-panel .cm-card-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+#cm-multiapp-panel .cm-drawer {
+  margin-top: -4px;
+  padding: 14px 16px;
+  border-radius: 0 0 10px 10px;
+  background: rgba(15, 18, 25, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: none;
+}
+
+#cm-multiapp-panel .cm-drawer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+#cm-multiapp-panel .cm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+#cm-multiapp-panel .cm-field-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding-top: 18px;
+}
+
+#cm-multiapp-panel .cm-select,
+#cm-multiapp-panel .cm-input-wide {
+  padding: 7px 10px;
+  font-size: 13px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #1a1d24;
+  color: #f3f4f6;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#cm-multiapp-panel .cm-drawer-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+#cm-multiapp-panel .cm-btn-primary {
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 6px;
+  border: none;
+  background: #3898ec;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+#cm-multiapp-panel .cm-btn-primary:hover:not(:disabled) {
+  background: #2584d8;
+}
+
+#cm-multiapp-panel .cm-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+#cm-multiapp-panel .cm-drawer-msg {
+  font-size: 12px;
+  color: #93c5fd;
+}
+
+#cm-multiapp-panel .cm-drawer-msg.error {
+  color: #f87171;
+}
+
+#cm-multiapp-panel .cm-card-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: #f3f4f6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#cm-multiapp-panel .cm-card-desc {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+#cm-multiapp-panel .cm-badge {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.08);
+  color: #9ca3af;
+}
+
+#cm-multiapp-panel .cm-badge.running {
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+}
+
+#cm-multiapp-panel .cm-toggle {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.18s ease;
+}
+
+#cm-multiapp-panel .cm-toggle.checked {
+  background: #3898ec;
+}
+
+#cm-multiapp-panel .cm-toggle:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+#cm-multiapp-panel .cm-toggle::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.18s ease;
+}
+
+#cm-multiapp-panel .cm-toggle.checked::after {
+  transform: translateX(20px);
+}
+
+#cm-multiapp-panel .cm-status-msg {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #93c5fd;
+  min-height: 16px;
+}
+
+.cm-stock-hidden {
+  display: none !important;
+}
+
+#cm-multiapp-panel .cm-status-msg.error,
+#cm-mtu-panel .cm-status-msg.error {
+  color: #f87171;
+}
+
+/* Custom Wired MTU panel on /player/celmusperos-settings */
+#cm-mtu-panel {
+  margin: 0 0 20px 0;
+  padding: 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e5e7eb;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+#cm-mtu-panel .cm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+#cm-mtu-panel .cm-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #f9fafb;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#cm-mtu-panel .cm-subtitle {
+  font-size: 12px;
+  color: #9ca3af;
+  margin-bottom: 12px;
+  line-height: 1.45;
+}
+
+#cm-mtu-panel .cm-mtu-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+#cm-mtu-panel .cm-select,
+#cm-mtu-panel .cm-input {
+  padding: 7px 10px;
+  font-size: 13px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #1a1d24;
+  color: #f3f4f6;
+}
+
+#cm-mtu-panel .cm-input {
+  width: 110px;
+}
+
+#cm-mtu-panel .cm-btn-primary {
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 6px;
+  border: none;
+  background: #3898ec;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+#cm-mtu-panel .cm-btn-primary:hover:not(:disabled) {
+  background: #2584d8;
+}
+
+#cm-mtu-panel .cm-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+#cm-mtu-panel .cm-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 152, 236, 0.16);
+  color: #93c5fd;
+  font-weight: 500;
+}
+
+#cm-mtu-panel .cm-status-msg {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #93c5fd;
+  min-height: 16px;
+}
