@@ -348,44 +348,42 @@ struct IoplugContext {
     running: bool,
     draining: bool,
     written_frames: u64,
-    base_played_frames: u64,
+    played_frames_f64: f64,
     clock_anchor_ns: u64,
 }
 
 impl IoplugContext {
-    /// Advances the ALSA hardware pointer smoothly, applying gentle proportional rate trim
-    /// (+/- 0.15%) from the receiver's TCP `report.buffer_seconds` so Roon stays phase-locked
-    /// to the remote DAC's hardware crystal without drift or resampling.
+    /// Advances the ALSA hardware pointer with sub-sample f64 precision (zero integer
+    /// truncation drift even under high-frequency polling) and applies a gentle proportional
+    /// crystal-lock trim (+/- 0.15%) derived from the receiver's `head_seq - play_seq` queue
+    /// depth so Roon stays locked to the remote DAC's hardware crystal without underruns.
     fn current_played_frames(&mut self, now_ns: u64) -> u64 {
         if !self.running || self.io.rate == 0 {
-            return self.base_played_frames;
+            return self.played_frames_f64.floor() as u64;
         }
         let elapsed_ns = now_ns.saturating_sub(self.clock_anchor_ns);
         if elapsed_ns == 0 {
-            return self.base_played_frames;
+            return self.played_frames_f64.floor() as u64;
         }
+        self.clock_anchor_ns = now_ns;
 
-        let (buf_s, started, _, _) = self.stream.telemetry();
-        let trim = if started && buf_s > 0.0 {
-            let err_s = self.target_buf_s - buf_s; // >0 means receiver buffer slightly low -> advance faster
-            (err_s * 0.005).clamp(-0.0015, 0.0015)
+        let (est_buf_s, started, _, _) = self.stream.telemetry();
+        let trim = if started && est_buf_s >= 0.0 {
+            // Positive err_s means receiver queue is below target -> advance slightly faster
+            // so Roon feeds slightly more frames until the receiver buffer settles at target_buf_s.
+            let err_s = self.target_buf_s - est_buf_s;
+            (err_s * 0.015).clamp(-0.0015, 0.0015)
         } else {
             0.0
         };
         let eff_rate = self.io.rate as f64 * (1.0 + trim);
-        let delta = ((elapsed_ns as f64 * eff_rate) / 1_000_000_000.0) as u64;
-        if delta == 0 {
-            return self.base_played_frames;
+        let delta_f = (elapsed_ns as f64 * eff_rate) / 1_000_000_000.0;
+        self.played_frames_f64 += delta_f;
+        let max_f = self.written_frames as f64;
+        if self.played_frames_f64 >= max_f {
+            self.played_frames_f64 = max_f;
         }
-        let raw = self.base_played_frames + delta;
-        self.clock_anchor_ns = now_ns;
-        if raw >= self.written_frames {
-            self.base_played_frames = self.written_frames;
-            self.written_frames
-        } else {
-            self.base_played_frames = raw;
-            raw
-        }
+        self.played_frames_f64.floor() as u64
     }
 
     fn arm_timer(&self, interval_ns: u64) {
@@ -397,7 +395,7 @@ impl IoplugContext {
             },
             it_value: libc::timespec {
                 tv_sec: 0,
-                tv_nsec: 1_000_000,
+                tv_nsec: 1,
             },
         };
         unsafe {
@@ -560,7 +558,7 @@ fn create_cmsp_ioplug_pcm(
         running: false,
         draining: false,
         written_frames: 0,
-        base_played_frames: 0,
+        played_frames_f64: 0.0,
         clock_anchor_ns: 0,
     });
 
@@ -598,6 +596,8 @@ fn create_cmsp_ioplug_pcm(
             .lock()
             .unwrap()
             .insert(pcm_ptr as usize, VirtualPcmMeta { card });
+        // Arm timer so initial pre-fill polling in SND_PCM_STATE_PREPARED never stalls
+        (*raw_ctx).arm_timer(2_000_000);
     }
     0
 }
@@ -658,7 +658,7 @@ unsafe extern "C" fn ioplug_prepare(io: *mut snd_pcm_ioplug_t) -> c_int {
         ctx.running = false;
         ctx.draining = false;
         ctx.written_frames = 0;
-        ctx.base_played_frames = 0;
+        ctx.played_frames_f64 = 0.0;
         ctx.clock_anchor_ns = monotonic_ns();
         ctx.disarm_timer();
 
@@ -758,12 +758,8 @@ unsafe extern "C" fn ioplug_delay(
         let ctx = &mut *((*io).private_data as *mut IoplugContext);
         let played = ctx.current_played_frames(monotonic_ns());
         let local_queued = ctx.written_frames.saturating_sub(played);
-        let (buf_s, started, _, _) = ctx.stream.telemetry();
-        let remote_frames = if started && buf_s > 0.0 {
-            (buf_s * (*io).rate as f64) as u64
-        } else {
-            (ctx.target_buf_s * (*io).rate as f64) as u64
-        };
+        // Keep snd_pcm_delay smooth (no 50 ms TCP report stair-steps that confuse RAAT clock sync)
+        let remote_frames = (ctx.target_buf_s * (*io).rate as f64) as u64;
         *delayp = (local_queued + remote_frames) as snd_pcm_sframes_t;
         0
     })

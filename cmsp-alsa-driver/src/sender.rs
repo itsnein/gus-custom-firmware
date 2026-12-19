@@ -147,8 +147,25 @@ impl CmspStreamHandle {
 
     pub fn telemetry(&self) -> (f64, bool, u32, u64) {
         let t = self.shared.telemetry.lock().unwrap();
+        let est_buf_s = if let Some(spec) = self.current_spec
+            && spec.alsa_rate > 0
+            && spec.wire_frame_bytes > 0
+            && t.last_report_at.is_some()
+        {
+            let queued_pkts = t.head_seq.wrapping_sub(t.play_seq);
+            // Guard against huge wraparound before first playback packet advances
+            if queued_pkts < 100_000 {
+                let frames_per_pkt = (self.payload_size / spec.wire_frame_bytes) as f64;
+                let from_seq = (queued_pkts as f64 * frames_per_pkt) / (spec.alsa_rate as f64);
+                from_seq.max(t.buffer_seconds)
+            } else {
+                t.buffer_seconds
+            }
+        } else {
+            -1.0
+        };
         (
-            t.buffer_seconds,
+            est_buf_s,
             t.audio_started,
             t.play_seq,
             self.shared.retransmits_sent.load(Ordering::Relaxed),
@@ -560,13 +577,30 @@ fn tcp_reader_loop(
                                 }
                             }
                         }
-                        let mut t = shared.telemetry.lock().unwrap();
-                        t.buffer_seconds = rep.buffer_seconds;
-                        t.head_seq = rep.head_seq;
-                        t.play_seq = rep.play_seq;
-                        t.lost_count_total = rep.lost_count_total;
-                        t.retransmit_count = rep.retransmit_count;
-                        t.last_report_at = Some(Instant::now());
+                        let (prev_lost, prev_rtx) = {
+                            let mut t = shared.telemetry.lock().unwrap();
+                            let prev = (t.lost_count_total, t.retransmit_count);
+                            t.buffer_seconds = rep.buffer_seconds;
+                            t.head_seq = rep.head_seq;
+                            t.play_seq = rep.play_seq;
+                            t.lost_count_total = rep.lost_count_total;
+                            t.retransmit_count = rep.retransmit_count;
+                            t.last_report_at = Some(Instant::now());
+                            prev
+                        };
+                        if rep.lost_count_total > prev_lost || !rep.nack_ranges.is_empty() {
+                            warn!(
+                                %target,
+                                head_seq = rep.head_seq,
+                                play_seq = rep.play_seq,
+                                lost = rep.lost_count_total,
+                                retransmit = rep.retransmit_count,
+                                nacks = rep.nack_ranges.len(),
+                                "CMSP packet loss / NACK reported"
+                            );
+                        } else if rep.retransmit_count > prev_rtx {
+                            debug!(%target, retransmit = rep.retransmit_count, "CMSP retransmit acked");
+                        }
                     }
                     Ok(ReceiverMessage::AudioStarted(st)) => {
                         debug!(
