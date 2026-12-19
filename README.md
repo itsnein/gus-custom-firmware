@@ -1,2 +1,193 @@
 # gus-custom-firmware
-Custom Firmware for popular servers and DAC/streamers
+
+A **free, non-commercial, community-driven project** dedicated to **fixing stock firmware bugs and limitations** and **introducing new open-source capabilities** for **S26 (6.0.0)** and **ARMv7 DAC network bridges (5.1.0: R30, X30, R26II, X26III, DR70, DR80)** — delivered as a clean-from-source, reproducible custom OTA patcher & builder.
+
+> **Disclaimer:** This is an independent, non-commercial open-source build & patch toolkit licensed under **Apache-2.0**. It is **not affiliated with, endorsed by, or supported by** any hardware manufacturer. This repository contains **zero proprietary firmware images and zero precompiled binaries** — the build scripts download the official OTA package directly on your machine, verify its pinned SHA-512 checksum, compile third-party open-source audio endpoints from pinned Git commits inside Docker, and apply transparent text patches.
+
+---
+
+## Repository Structure
+
+```text
+gus-custom-firmware/
+├── build.sh                  # Unified 1-command builder (./build.sh s26 | dac | all)
+├── build_binaries.sh         # Builds open-source endpoints from pinned Git commits in Docker
+├── build_s26_ota.py          # Downloads stock S26 6.0.0 (SHA-512 verified) & applies patches
+├── build_dac_ota.py          # Downloads stock DAC 5.1.0 (SHA-512 verified) & builds GDAC + DR70
+├── verify_s26.py             # Byte-for-byte audit & HTML diff report vs stock S26 (build 2273)
+├── verify_dac.py             # Byte-for-byte audit & HTML diff report vs stock DAC (build 2267)
+├── docker/
+│   ├── Dockerfile.s26-bins   # Compiles Scream + OAAT Tune Bridge v0.2.9 (x86_64 Linux)
+│   ├── Dockerfile.dac-bins   # Cross-compiles Scream + Squeezelite + OAAT Tune Bridge (armv7hf)
+│   └── Dockerfile.squashfs   # Debian Bookworm helper (python3 + squashfs-tools) for macOS/Windows
+├── s26/                      # S26 6.0.0 overlays, OTA docker-compose.yml, nginx.conf, README.md
+└── dac/                      # ARMv7 DAC 5.1.0 overlays, OTA docker-compose.yml, nginx.conf, README.md
+```
+
+---
+
+## What's Included
+
+### S26 (`s26/`, based on official 6.0.0 build `2273` → custom `2277`)
+- **Independent toggles for all 9 services** (including bundled **Scream** ALSA receiver and **OAAT / Tune Bridge v0.2.9**) with expandable inline `>` Web UI configuration drawers.
+- **Qobuz Connect** enabled in CelCast Settings.
+- **Live no-reboot Roon Server Disk ↔ RAM switching** (copies/frees `/celmusper/RoonServer` with tmpfs space checks and restarts Roon automatically).
+- **Direct access to settings sub-pages** regardless of active service.
+- **Post-reboot service persistence** (`musicapps_all_start.sh` restored on boot) and **Roon Bridge Disk mode default** (`roon_bridge_position=0`).
+- **Wired Ethernet MTU configuration** under Network settings (`1500` / `4096` / `9000` + custom `1280–9000`).
+- **Static/DHCP network switch fix** (no longer starts stopped services on IP change).
+- **1-Click Official Rollback** (inner rootfs build `2272 < 2273`).
+
+### ARMv7 DAC Bridges (`dac/`, based on official 5.1.0 build `2267` → custom `2268`)
+Supports **R30** *(live-verified)*, **X30**, **R26II**, **X26III**, **DR70**, and **DR80** (all 6 share byte-for-byte identical official 5.1.0 rootfs):
+- **Independent toggles for all 7 receivers** including bundled **Scream**, **OAAT (`tune-bridge` v0.2.9)**, and **Squeezelite** (LMS / Lyrion / Daphile, ALSA + DSD + static FLAC/Vorbis/MAD codecs) with inline Web UI settings.
+- **CelMusper Transport (CMT) as a normal independent toggle** — no longer stops other receivers or hijacks the Web UI into a full-screen takeover.
+- **Roon Bridge 2.x (.NET) fix** (`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` in `/etc/init.d/roonbridge`) + installed Roon Bridge version badge on the home screen.
+- **CelCast Streaming Volume Mode UI** (defaults to `Fixed` for bit-perfect PCM & Native DSD).
+- **Wired Ethernet MTU setting (`eth0`)** under System Settings → Network.
+- **Static/DHCP network switch fix**.
+- **1-Click Official Rollback** (inner rootfs build `2266 < 2267` for R30/X30/R26II/X26III/DR80, and `999 < 1000` for DR70).
+
+---
+
+## Step 1: Build From Source
+
+### Prerequisites
+- **Docker** (with Buildx enabled — included in Docker Desktop on macOS/Windows and modern Docker Engine on Linux)
+- **Python 3.10+**, **Git**, and **`bash`**
+- Optional: `xz` (`brew install xz` / `apt install xz-utils`) for faster multithreaded S26 repacking, and `zip` if passing `--zip`
+
+First, clone this repository:
+```bash
+git clone https://github.com/itsnein/gus-custom-firmware.git
+cd gus-custom-firmware
+```
+
+### Build for S26
+```bash
+./build.sh s26
+```
+This automatically:
+1. Compiles `scream` and `tune-bridge` (`v0.2.9`) for `x86_64` Linux from pinned upstream Git commits inside Docker.
+2. Downloads official stock `6.0.0` (`build 2273`) and verifies its pinned SHA-512 checksums.
+3. Applies our text patches & overlays into `dist/s26-custom-build2277/firmware/S26/`.
+4. Generates a byte-for-byte audit report at `dist/s26-custom-build2277/diff_report.html`.
+
+### Build for ARMv7 DACs (Example: R30 — also covers X30, R26II, X26III, DR70, DR80)
+```bash
+./build.sh dac
+```
+This automatically:
+1. Cross-compiles `scream`, `squeezelite`, and `tune-bridge` (`v0.2.9`) for `armv7hf` Linux from pinned upstream Git commits inside Docker.
+2. Downloads official stock `5.1.0` (`build 2267`) and verifies its pinned SHA-512 checksums.
+3. Builds both `firmware/GDAC` (R30 / X30 / R26II / X26III / DR80, inner build `2266`) and `firmware/DR70` (inner build `999`) inside a clean Linux SquashFS container into `dist/dac-custom-build2268/`.
+4. Generates a byte-for-byte audit report at `dist/dac-custom-build2268/diff_report.html`.
+
+### Build Both & Optional Flags
+```bash
+./build.sh all --zip
+```
+- `--zip` — also creates `dist/<target>-custom-build<N>.zip` containing the ready-to-run OTA server, `diff_report.html`, `THIRD_PARTY_LICENSES.md`, and `source/` so recipients can verify or rebuild from scratch.
+- `--skip-bins` — reuse already-compiled binaries in `build/bins/<target>/` for faster rebuilds when editing scripts/UI.
+- `--no-verify` — skip generating `diff_report.html`.
+- `--stock-dir PATH` — use a pre-downloaded stock OTA directory instead of downloading into `cache/`.
+
+---
+
+## Step 2: Update Your Device (Zero SSH, Works Behind Any Router)
+
+> **Prerequisites:** Your PC/Mac must be on the **same LAN subnet** as your device with Docker running, and ports `80` (HTTP) and `53` (DNS) available on the host.
+> - **S26:** device should already be on **5.1.1 or 6.0.0**.
+> - **R30 / X30 / R26II / X26III / DR70 / DR80:** device should already be on **5.0 or 5.1**.
+
+### Updating S26
+
+1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
+   ```bash
+   cd dist/s26-custom-build2277
+   ```
+   - **macOS / Linux:**
+     ```bash
+     OTA_HOST_IP=192.168.1.50 docker compose up -d
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     $env:OTA_HOST_IP="192.168.1.50"; docker compose up -d
+     ```
+   Quick sanity check:
+   ```bash
+   curl http://localhost/firmware/S26/build
+   # Expected output: 2277
+   ```
+
+2. **Point S26's temporary DNS to your PC/Mac:**
+   - Open your S26 Web UI → **Network** → **Static Network**.
+   - Enter your S26's current IP, subnet mask, gateway, and set **DNS = `<your PC/Mac LAN IP>`** (e.g. `192.168.1.50`). Apply.
+
+3. **Run the upgrade in the S26 Web UI:**
+   - Go to **System Upgrade → Check for Update**.
+   - Confirm it shows **`6.0.0-custom-public (build 2277)`** and review the release notes.
+   - Click **Upgrade** → wait for **Upgrade Complete** → click **Reboot**.
+
+4. **Stop Docker:**
+   ```bash
+   docker compose down
+   ```
+
+---
+
+### Updating R30 (and X30 / R26II / X26III / DR70 / DR80)
+
+1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
+   ```bash
+   cd dist/dac-custom-build2268
+   ```
+   - **macOS / Linux:**
+     ```bash
+     OTA_HOST_IP=192.168.1.50 docker compose up -d
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     $env:OTA_HOST_IP="192.168.1.50"; docker compose up -d
+     ```
+   Quick sanity check (works for `R30`, `X30`, `R26II`, `X26III`, `DR70`, `DR80`):
+   ```bash
+   curl http://localhost/firmware/R30/build
+   # Expected output: 2268
+   ```
+
+2. **Point R30's temporary DNS to your PC/Mac:**
+   - Open your R30 Web UI → **Network** → **Static Network**.
+   - Enter your R30's current IP, subnet mask, gateway, and set **DNS = `<your PC/Mac LAN IP>`** (e.g. `192.168.1.50`). Apply.
+
+3. **Run the upgrade in the R30 Web UI:**
+   - Go to **System Settings → System → System Upgrade → Check for Update**.
+   - Confirm it shows **`5.1.0-custom-public (build 2268)`**.
+   - Click **Upgrade** → wait for **Completed** → click **Reboot**.
+
+4. **Stop Docker:**
+   ```bash
+   OTA_HOST_IP=192.168.1.50 docker compose down
+   ```
+   *(If your device remained on Static Network after reboot, switch it back to DHCP or restore your router's DNS.)*
+
+---
+
+## Step 3: 1-Click Rollback to Official Stock Firmware
+
+No Docker and no SSH required on either S26 or ARMv7 DACs:
+1. Make sure `docker compose down` has been run and your device is back on normal DHCP / router DNS.
+2. Open the device Web UI → **System Upgrade → Check for Update**.
+3. The official `www.celaudio.com` server will offer the official stock firmware:
+   - **S26:** stock `6.0.0 (build 2273)` (`2273 >` inner `2272`)
+   - **R30 / X30 / R26II / X26III / DR80:** stock `5.1.0 (build 2267)` (`2267 >` inner `2266`)
+   - **DR70:** stock `5.1.0 (build 1000)` (`1000 >` inner `999`)
+4. Click **Upgrade → Reboot** to return to 100% official stock firmware.
+
+---
+
+## License & Third-Party Notices
+
+All scripts, overlays, Dockerfiles, and Web UI extensions in this repository are licensed under the **Apache License 2.0** (see [LICENSE](LICENSE)).
+
+Third-party open-source audio endpoints built from upstream Git sources during `./build.sh` remain under their respective licenses (Scream: MS-PL; OAAT Tune Bridge: Apache-2.0; Squeezelite: GPL-3.0-or-later). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for exact upstream repositories, pinned commits, and GPL-3.0 compliance details.

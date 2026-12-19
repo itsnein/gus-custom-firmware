@@ -1,0 +1,97 @@
+#!/bin/bash
+#
+# SysV init script for OAAT (Open Audio Architecture Transport — tune-bridge endpoint)
+#
+
+### BEGIN INIT INFO
+# Provides:          oaat
+# Required-Start:    $network
+# Required-Stop:     $network
+# Default-Start:     S
+# Default-Stop:      0 1 6
+# Short-Description: OAAT (tune-bridge) audio endpoint
+### END INIT INFO
+
+source "/celmusper/sbin/utils/config_utils.sh" 2>/dev/null || true
+
+DAEMON=/celmusper/bin/tune-bridge
+CONF=/musicapps/celmusper/etc/oaat.conf
+PIDFILE=/var/run/oaat.pid
+NAME=oaat
+
+default_device_name() {
+    local v m
+    v=$(get_model_value "vendor_name" 2>/dev/null)
+    m=$(get_model_name 2>/dev/null)
+    if [ -n "$v" ] && [ -n "$m" ]; then
+        echo "${v} ${m}"
+    elif [ -n "$m" ]; then
+        echo "$m"
+    else
+        hostname 2>/dev/null || echo "CelMusperOS"
+    fi
+}
+
+load_conf() {
+    name="$(default_device_name)"
+    audio_device=""
+    dsd="0"
+    port="9740"
+
+    if [ -f "$CONF" ]; then
+        while IFS='=' read -r k v; do
+            k="${k%%#*}"
+            k="${k//[[:space:]]/}"
+            [ -z "$k" ] && continue
+            v="${v%$'\r'}"
+            case "$k" in
+                name)         [ -n "$v" ] && name="$v" ;;
+                audio_device) audio_device="$v" ;;
+                dsd)          [ -n "$v" ] && dsd="$v" ;;
+                port)         [ -n "$v" ] && port="$v" ;;
+            esac
+        done < "$CONF"
+    fi
+}
+
+case "$1" in
+    start)
+        if start-stop-daemon -K -t -p "$PIDFILE" >/dev/null 2>&1; then
+            echo "$NAME already running"
+            exit 0
+        fi
+        [ -x "$DAEMON" ] || { echo "$NAME: missing $DAEMON"; exit 1; }
+        load_conf
+        ARGS=(endpoint -n "$name" --port "$port" --no-web-ui)
+        [ -n "$audio_device" ] && ARGS+=(--audio-device "$audio_device")
+        [ "$dsd" = "1" ] && ARGS+=(--dsd)
+        printf "Starting %s: " "$NAME"
+        start-stop-daemon -S -b -m -p "$PIDFILE" -N -10 -x "$DAEMON" -- "${ARGS[@]}"
+        echo "OK"
+        ;;
+    stop)
+        printf "Stopping %s: " "$NAME"
+        start-stop-daemon -K -p "$PIDFILE" -s TERM >/dev/null 2>&1
+        rm -f "$PIDFILE"
+        echo "OK"
+        ;;
+    restart)
+        $0 stop
+        sleep 1
+        $0 start
+        ;;
+    status)
+        if start-stop-daemon -K -t -p "$PIDFILE" >/dev/null 2>&1; then
+            echo "$NAME is running"
+            exit 0
+        else
+            echo "$NAME is not running"
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac
+exit 0

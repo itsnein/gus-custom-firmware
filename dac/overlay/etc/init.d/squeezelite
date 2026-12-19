@@ -1,0 +1,103 @@
+#!/bin/bash
+#
+# SysV init script for Squeezelite (LMS / Lyrion / Daphile ALSA endpoint)
+#
+
+### BEGIN INIT INFO
+# Provides:          squeezelite
+# Required-Start:    $network
+# Required-Stop:     $network
+# Default-Start:     S
+# Default-Stop:      0 1 6
+# Short-Description: Squeezelite audio player
+### END INIT INFO
+
+source "/celmusper/sbin/utils/config_utils.sh" 2>/dev/null || true
+
+DAEMON=/celmusper/bin/squeezelite
+CONF=/musicapps/celmusper/etc/squeezelite.conf
+PIDFILE=/var/run/squeezelite.pid
+NAME=squeezelite
+
+default_device_name() {
+    local v m
+    v=$(get_model_value "vendor_name" 2>/dev/null)
+    m=$(get_model_name 2>/dev/null)
+    if [ -n "$v" ] && [ -n "$m" ]; then
+        echo "${v} ${m}"
+    elif [ -n "$m" ]; then
+        echo "$m"
+    else
+        hostname 2>/dev/null || echo "CelMusperOS"
+    fi
+}
+
+load_conf() {
+    name="$(default_device_name)"
+    device="hw:0,0"
+    server=""
+    dsd="dop"
+
+    if [ -f "$CONF" ]; then
+        while IFS='=' read -r k v; do
+            k="${k%%#*}"
+            k="${k//[[:space:]]/}"
+            [ -z "$k" ] && continue
+            v="${v%$'\r'}"
+            case "$k" in
+                name)   [ -n "$v" ] && name="$v" ;;
+                device) [ -n "$v" ] && device="$v" ;;
+                server) server="$v" ;;
+                dsd)    [ -n "$v" ] && dsd="$v" ;;
+            esac
+        done < "$CONF"
+    fi
+}
+
+case "$1" in
+    start)
+        if start-stop-daemon -K -t -p "$PIDFILE" >/dev/null 2>&1; then
+            echo "$NAME already running"
+            exit 0
+        fi
+        [ -x "$DAEMON" ] || { echo "$NAME: missing $DAEMON"; exit 1; }
+        load_conf
+        ARGS=(-n "$name" -o "$device" -C 5)
+        case "$dsd" in
+            dop)   ARGS+=(-D) ;;
+            u32be) ARGS+=(-D :u32be) ;;
+            u32le) ARGS+=(-D :u32le) ;;
+            off)   ;;
+            *)     ARGS+=(-D) ;;
+        esac
+        [ -n "$server" ] && ARGS+=(-s "$server")
+        printf "Starting %s: " "$NAME"
+        start-stop-daemon -S -b -m -p "$PIDFILE" -N -10 -x "$DAEMON" -- "${ARGS[@]}"
+        echo "OK"
+        ;;
+    stop)
+        printf "Stopping %s: " "$NAME"
+        start-stop-daemon -K -p "$PIDFILE" -s TERM >/dev/null 2>&1
+        rm -f "$PIDFILE" /run/squeezelite_active
+        echo "OK"
+        ;;
+    restart)
+        $0 stop
+        sleep 1
+        $0 start
+        ;;
+    status)
+        if start-stop-daemon -K -t -p "$PIDFILE" >/dev/null 2>&1; then
+            echo "$NAME is running"
+            exit 0
+        else
+            echo "$NAME is not running"
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac
+exit 0

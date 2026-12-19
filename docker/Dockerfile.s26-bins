@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1
+# Builds x86_64 Linux open-source audio endpoint binaries for S26 (Debian Bookworm glibc 2.36)
+#   - scream       (duncanthrax/scream, MS-PL)
+#   - tune-bridge  (Tune-Audio/oaat v0.2.9, Apache-2.0)
+
+FROM rust:bookworm AS builder
+
+ARG SCREAM_COMMIT=d789743c248b11d1df7e5ecc546b1bc60b90cd91
+ARG OAAT_TAG=v0.2.9
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      cmake \
+      git \
+      pkg-config \
+      libasound2-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+# 1. Build Scream (ALSA-only)
+RUN git clone https://github.com/duncanthrax/scream.git scream \
+    && cd scream \
+    && git checkout "${SCREAM_COMMIT}" \
+    && mkdir -p Receivers/unix/build \
+    && cd Receivers/unix/build \
+    && cmake -DCMAKE_BUILD_TYPE=Release .. \
+    && make -j"$(nproc)" \
+    && strip scream \
+    && install -Dm755 scream /out/scream
+
+# 2. Build OAAT Tune Bridge (v0.2.9)
+RUN git clone --depth 1 --branch "${OAAT_TAG}" https://github.com/Tune-Audio/oaat.git oaat \
+    && cd oaat \
+    && cargo build --release --bin tune-bridge \
+    && strip target/release/tune-bridge \
+    && install -Dm755 target/release/tune-bridge /out/tune-bridge
+
+FROM scratch AS export
+COPY --from=builder /out/scream /scream
+COPY --from=builder /out/tune-bridge /tune-bridge

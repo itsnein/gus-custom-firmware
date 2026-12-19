@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify zero compiled binaries in repository
+        run: |
+          bad=$(find . -not -path './.git/*' -type f -exec file {} + | grep -E ': .*(ELF |Mach-O|PE32|gzip compressed|XZ compressed|Squashfs filesystem|Zip archive)' || true)
+          if [ -n "$bad" ]; then
+            echo "ERROR: Binary or archive files found in repository:"
+            echo "$bad"
+            exit 1
+          fi
+          echo "OK: Repository is 100% source/text only."
+
+      - name: Check Python script syntax
+        run: python3 -m py_compile build_s26_ota.py build_dac_ota.py verify_s26.py verify_dac.py
+
+      - name: Check Bash script syntax
+        run: |
+          bash -n build.sh build_binaries.sh
+          for f in s26/overlay/celmusper/sbin/home/*.sh \
+                   s26/overlay/celmusper/sbin/musicapps/*.sh \
+                   s26/overlay/etc/init.d/* \
+                   dac/overlay/celmusper/sbin/home/*.sh \
+                   dac/overlay/etc/init.d/*; do
+            echo "Checking $f"
+            bash -n "$f"
+          done
+
+      - name: Check JS asset syntax
+        run: |
+          node --check s26/overlay/celmusper/share/celmusper/vue6/assets/custom-multiapp.js
+          node --check dac/overlay/celmusper/www/assets/custom-r30.js

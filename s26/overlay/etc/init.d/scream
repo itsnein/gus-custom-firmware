@@ -1,0 +1,90 @@
+#!/bin/bash
+#
+# SysV init script for Scream Virtual Network Sound Card receiver (ALSA)
+#
+
+### BEGIN INIT INFO
+# Provides:          scream
+# Required-Start:    $network
+# Required-Stop:     $network
+# Default-Start:     S
+# Default-Stop:      0 1 6
+# Short-Description: Scream ALSA audio receiver
+### END INIT INFO
+
+DAEMON=/celmusper/bin/scream
+CONF=/musicapps/celmusper/etc/scream.conf
+PIDFILE=/var/run/scream.pid
+NAME=scream
+
+load_conf() {
+    device="plughw:0,0"
+    mode="multicast"
+    group="239.255.77.77"
+    port="4010"
+    latency="50"
+    iface="eno1"
+
+    if [ -f "$CONF" ]; then
+        while IFS='=' read -r k v; do
+            k="${k%%#*}"
+            k="${k//[[:space:]]/}"
+            [ -z "$k" ] && continue
+            v="${v%$'\r'}"
+            case "$k" in
+                device)  [ -n "$v" ] && device="$v" ;;
+                mode)    [ -n "$v" ] && mode="$v" ;;
+                group)   [ -n "$v" ] && group="$v" ;;
+                port)    [ -n "$v" ] && port="$v" ;;
+                latency) [ -n "$v" ] && latency="$v" ;;
+                iface)   iface="$v" ;;
+            esac
+        done < "$CONF"
+    fi
+}
+
+case "$1" in
+    start)
+        if start-stop-daemon -K -t -p "$PIDFILE" >/dev/null 2>&1; then
+            echo "$NAME already running"
+            exit 0
+        fi
+        [ -x "$DAEMON" ] || { echo "$NAME: missing $DAEMON"; exit 1; }
+        load_conf
+        ARGS=(-o alsa -d "$device" -p "$port" -t "$latency")
+        [ -n "$iface" ] && ARGS+=(-i "$iface")
+        if [ "$mode" = "unicast" ]; then
+            ARGS+=(-u)
+        else
+            ARGS+=(-g "$group")
+        fi
+        printf "Starting %s: " "$NAME"
+        start-stop-daemon -S -b -m -p "$PIDFILE" -N -10 -x "$DAEMON" -- "${ARGS[@]}"
+        echo "OK"
+        ;;
+    stop)
+        printf "Stopping %s: " "$NAME"
+        start-stop-daemon -K -p "$PIDFILE" -s TERM >/dev/null 2>&1
+        rm -f "$PIDFILE"
+        echo "OK"
+        ;;
+    restart)
+        $0 stop
+        sleep 1
+        $0 start
+        ;;
+    status)
+        if start-stop-daemon -K -t -p "$PIDFILE" >/dev/null 2>&1; then
+            echo "$NAME is running"
+            exit 0
+        else
+            echo "$NAME is not running"
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac
+exit 0

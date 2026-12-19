@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""
+build_dac_ota.py — Clean-from-Source ARMv7 DAC 5.1.0 Custom OTA Firmware Builder
+Supports R30, X30, R26II, X26III, DR70, and DR80 (all share identical official 5.1.0 rootfs).
+
+Automatically downloads and SHA-512-verifies official stock 5.1.0 (build 2267),
+unpacks rootfs.squashfs, applies documented text patches and compiled armv7hf
+open-source endpoint binaries, repacks with mksquashfs (-comp gzip -b 131072 -all-root),
+and outputs both firmware/GDAC (inner build 2266) and firmware/DR70 (inner build 999)
+for 1-click official rollback across all 6 models.
+"""
+
+import argparse
+import hashlib
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent
+DEFAULT_STOCK_DIR = ROOT_DIR / "cache" / "stock_dac_2267"
+DEFAULT_BINS_DIR = ROOT_DIR / "build" / "bins" / "dac"
+OVERLAY_DIR = ROOT_DIR / "dac" / "overlay"
+
+OFFICIAL_BASE = "http://www.celaudio.com/firmware/R30"
+PINNED_STOCK_SHA512 = {
+    "rootfs.tar.gz": "2b6881f02e1e8a9a168f602e46f7dd19bf39503ca49e2c27d24b05db4c1ea30791837cf0d7f824cba5edd420bd33e26d219819ce5f4927bb89a8b102393f33ce",
+    "install.tar.gz": "b01fb71f630263d96db9d357b70047d00a3ea4e93c246db4d563f0e493e02abe607faaeb8ea82356a3df26d162b9f86bbe6904d0abd1bef9e737b7d7c1e3cc59",
+}
+
+
+def sha512_file(path: Path) -> str:
+    h = hashlib.sha512()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def ensure_stock_files(stock_dir: Path) -> tuple[Path, Path]:
+    """Ensure stock rootfs.squashfs and install.sh are present and SHA-512 verified."""
+    stock_dir.mkdir(parents=True, exist_ok=True)
+
+    ext_sq = stock_dir / "extracted" / "rootfs" / "rootfs.squashfs"
+    ext_in = stock_dir / "extracted" / "install.sh"
+    if ext_sq.is_file() and ext_in.is_file():
+        return ext_sq, ext_in
+
+    out_sq = stock_dir / "stock_rootfs.squashfs"
+    out_in = stock_dir / "stock_install.sh"
+    if out_sq.is_file() and out_in.is_file():
+        return out_sq, out_in
+
+    for fname, expected_sha in PINNED_STOCK_SHA512.items():
+        dst = stock_dir / fname
+        if not dst.is_file():
+            url = f"{OFFICIAL_BASE}/{fname}"
+            print(f"  Downloading official stock {url}...")
+            urllib.request.urlretrieve(url, dst)
+        actual_sha = sha512_file(dst)
+        if actual_sha != expected_sha:
+            raise RuntimeError(
+                f"SHA-512 mismatch for stock {fname}!\n"
+                f"  expected: {expected_sha}\n"
+                f"  actual:   {actual_sha}\n"
+                "Official firmware may have been updated upstream; supply cached stock 2267 via --stock-dir."
+            )
+
+    print("  Verified official stock 5.1.0 (build 2267) SHA-512 checksums.")
+    with tarfile.open(stock_dir / "rootfs.tar.gz", "r:gz") as tg:
+        for m in tg:
+            if m.name.endswith("rootfs.squashfs"):
+                with tg.extractfile(m) as src, out_sq.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                break
+    with tarfile.open(stock_dir / "install.tar.gz", "r:gz") as tg:
+        for m in tg:
+            if m.name.endswith("install.sh"):
+                with tg.extractfile(m) as src, out_in.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                break
+
+    if not out_sq.is_file() or not out_in.is_file():
+        raise RuntimeError("Failed to extract rootfs.squashfs or install.sh from stock archives")
+    return out_sq, out_in
+
+
+def make_tarinfo(name: str, data: bytes, mode: int = 0o644) -> tarfile.TarInfo:
+    ti = tarfile.TarInfo(name=name)
+    ti.size = len(data)
+    ti.mode = mode
+    ti.uid = 0
+    ti.gid = 0
+    ti.uname = "root"
+    ti.gname = "root"
+    ti.mtime = int(time.time())
+    return ti
+
+
+def patch_vue_index_js(path: Path) -> None:
+    """Disable forced redirect to /cmt when CelMusper Transport is active (allow free navigation)."""
+    text = path.read_text(encoding="utf-8")
+    target = 'return"/cmt"===e.path?t():"/cmt"===a.path?t(!1):t({path:"/cmt",replace:!0})'
+    if target not in text:
+        raise RuntimeError("Could not locate /cmt router redirect guard in index-Ck-u88Ye.js")
+    path.write_text(text.replace(target, "return t()", 1), encoding="utf-8")
+
+
+def patch_index_html(path: Path, build_id: str) -> None:
+    html = path.read_text(encoding="utf-8")
+    if "custom-r30.js" not in html:
+        inject = (
+            f'    <link rel="stylesheet" href="/assets/custom-r30.css?v={build_id}">\n'
+            f'    <script defer src="/assets/custom-r30.js?v={build_id}"></script>\n'
+            "  </head>"
+        )
+        if "</head>" not in html:
+            raise RuntimeError("Could not locate </head> in index.html")
+        html = html.replace("</head>", inject, 1)
+    path.write_text(html, encoding="utf-8")
+
+
+def patch_celmusperos_conf(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    anchor = "hqplayer_naa=1"
+    if anchor in text and "scream=" not in text:
+        text = text.replace(
+            anchor,
+            anchor + "\n\n# Scream ALSA receiver (0=off, 1=on)\nscream=0\n\n# OAAT / Tune Bridge endpoint (0=off, 1=on)\noaat=0",
+            1,
+        )
+    path.write_text(text, encoding="utf-8")
+
+
+def patch_celcast_conf(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("disable_softvol = false", "disable_softvol = true", 1), encoding="utf-8")
+
+
+def patch_celcast_volume_mode_set(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    text = text.replace(
+        "cel_restart celcast >/dev/null 2>&1",
+        "if cel_is_active celcast; then cel_restart celcast >/dev/null 2>&1; fi",
+        1,
+    )
+    path.write_text(text, encoding="utf-8")
+
+
+def patch_celcast_switch(path: Path) -> None:
+    """Allow CelCast to toggle independently without stopping Squeezelite or CelMusper Transport."""
+    text = path.read_text(encoding="utf-8")
+    old_stop = (
+        "    if [ -f /run/squeezelite_active ] || cel_is_active squeezelite; then\n"
+        "        cel_stop squeezelite >&2 || reply false 'LMS 接收端停止失败'\n"
+        "    fi\n"
+        "    rm -f /run/squeezelite_active\n"
+        "    /celmusper/sbin/utils/transport_stop.sh >&2 || reply false 'CMT 停止失败'\n"
+    )
+    old_cmt = (
+        'if [ "$enabled" = 1 ] && [ "$mode" = 1 ]; then\n'
+        "    set_cmt_mode 0 || restore_cmt_on_failure 'CMT 停用配置保存失败'\n"
+        "fi\n"
+    )
+    path.write_text(text.replace(old_stop, "", 1).replace(old_cmt, "", 1), encoding="utf-8")
+
+
+def patch_staticnetwork_switch(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    old_1 = (
+        "            cel_stop minidlna >/dev/null 2>&1\n"
+        "            sleep 1\n"
+        "            cel_start minidlna >/dev/null 2>&1\n"
+        "            cel_restart celcast >/dev/null 2>&1"
+    )
+    new_1 = (
+        "            if cel_is_active minidlna; then cel_stop minidlna >/dev/null 2>&1; sleep 1; cel_start minidlna >/dev/null 2>&1; fi\n"
+        "            if cel_is_active celcast; then cel_restart celcast >/dev/null 2>&1; fi"
+    )
+    old_2 = (
+        "                cel_stop minidlna >/dev/null 2>&1\n"
+        "                sleep 1\n"
+        "                cel_start minidlna >/dev/null 2>&1\n"
+        "                cel_restart celcast >/dev/null 2>&1"
+    )
+    new_2 = (
+        "                if cel_is_active minidlna; then cel_stop minidlna >/dev/null 2>&1; sleep 1; cel_start minidlna >/dev/null 2>&1; fi\n"
+        "                if cel_is_active celcast; then cel_restart celcast >/dev/null 2>&1; fi"
+    )
+    path.write_text(text.replace(old_1, new_1, 1).replace(old_2, new_2, 1), encoding="utf-8")
+
+
+def patch_roonbridge_init(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    if "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT" not in text:
+        anchor = 'export ROON_ID_DIR="/musicapps/RoonData"'
+        if anchor not in text:
+            raise RuntimeError("Could not locate ROON_ID_DIR anchor in /etc/init.d/roonbridge")
+        text = text.replace(anchor, anchor + "\nexport DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1", 1)
+    path.write_text(text, encoding="utf-8")
+
+
+def patch_musicapps_all_start(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    text = text.replace(
+        "    1) exec /celmusper/sbin/utils/transport_start.sh >&2 ;;",
+        "    1) ;; # CMT started independently below",
+        1,
+    )
+    anchor = 'echo "Music applications restoration completed" >&2'
+    if anchor not in text:
+        raise RuntimeError("Could not locate completion anchor in musicapps_all_start.sh")
+    inject = (
+        "# ========== CelMusper Transport (independent) ==========\n"
+        'CMT=$(get_celmusperos_value "cmt")\n'
+        'if [ "$CMT" = "1" ]; then\n'
+        "    cel_start cmt\n"
+        '    echo "  - CelMusper Transport started" >&2\n'
+        "fi\n\n"
+        "# ========== Scream (Virtual Network Sound Card) ==========\n"
+        'SCREAM=$(get_celmusperos_value "scream")\n'
+        'if [ "$SCREAM" = "1" ]; then\n'
+        "    cel_start scream\n"
+        '    echo "  - Scream started" >&2\n'
+        "fi\n\n"
+        "# ========== OAAT (Tune Bridge) ==========\n"
+        'OAAT=$(get_celmusperos_value "oaat")\n'
+        'if [ "$OAAT" = "1" ]; then\n'
+        "    cel_start oaat\n"
+        '    echo "  - OAAT (tune-bridge) started" >&2\n'
+        "fi\n\n"
+        "# ========== Squeezelite (LMS / Lyrion) ==========\n"
+        'SQUEEZELITE=$(get_celmusperos_value "squeezelite")\n'
+        'if [ "$SQUEEZELITE" = "1" ]; then\n'
+        "    cel_start squeezelite\n"
+        '    echo "  - Squeezelite started" >&2\n'
+        "fi\n\n"
+        + anchor
+    )
+    path.write_text(text.replace(anchor, inject, 1), encoding="utf-8")
+
+
+def patch_install_sh(raw: bytes, rootfs_build: str, ota_build: str) -> bytes:
+    if rootfs_build == ota_build:
+        return raw
+    text = raw.decode("utf-8")
+    anchor = 'log "==== install.sh completed'
+    inject = f'echo "{rootfs_build}" > "$SERVER_BUILD_FILE"\nsync\n{anchor}'
+    if anchor not in text:
+        raise RuntimeError("Could not locate install.sh completed log line")
+    return text.replace(anchor, inject, 1).encode("utf-8")
+
+
+def copy_with_mode(src: Path, dst: Path, mode: int) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dst)
+    os.chmod(dst, mode)
+
+
+def build_variant(
+    target_dir: Path,
+    stock_squashfs: Path,
+    stock_install_sh: Path,
+    bins_dir: Path,
+    ota_build: str,
+    rootfs_build: str,
+    version_str: str,
+    unsquashfs: str,
+    mksquashfs: str,
+) -> None:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    print(f"=== Building {target_dir.name} (OTA={ota_build}, inner={rootfs_build}) ===")
+
+    t0 = time.time()
+    with tempfile.TemporaryDirectory(prefix="dac_fw_") as tmp_str:
+        work = Path(tmp_str) / "squashfs-root"
+        print("  1. Unpacking stock rootfs.squashfs...")
+        subprocess.run([unsquashfs, "-no-xattrs", "-d", str(work), str(stock_squashfs)], check=True, stdout=subprocess.DEVNULL)
+
+        print("  2. Applying text patches & overlays...")
+        (work / "celmusper/etc.default/build").write_text(f"{rootfs_build}\n", encoding="utf-8")
+        (work / "celmusper/etc.default/version").write_text(f"{version_str}\n", encoding="utf-8")
+
+        patch_index_html(work / "celmusper/www/index.html", ota_build)
+        patch_vue_index_js(work / "celmusper/www/assets/index-Ck-u88Ye.js")
+        patch_celmusperos_conf(work / "celmusper/etc.default/celmusperos.conf")
+        patch_celcast_conf(work / "celmusper/etc.default/celcast.conf")
+        patch_celcast_volume_mode_set(work / "celmusper/sbin/musicapps/celcast_volume_mode_set.sh")
+        patch_celcast_switch(work / "celmusper/sbin/home/celcast_switch.sh")
+        patch_staticnetwork_switch(work / "celmusper/sbin/home/staticnetwork_switch.sh")
+        patch_roonbridge_init(work / "etc/init.d/roonbridge")
+        patch_musicapps_all_start(work / "celmusper/sbin/utils/musicapps_all_start.sh")
+
+        for bin_name in ("scream", "tune-bridge", "squeezelite"):
+            copy_with_mode(bins_dir / bin_name, work / "celmusper/bin" / bin_name, 0o755)
+
+        overlay_files = [
+            ("etc/init.d/scream", 0o755),
+            ("etc/init.d/oaat", 0o755),
+            ("etc/init.d/squeezelite", 0o755),
+            ("etc/init.d/cmt", 0o755),
+            ("celmusper/sbin/home/multiapp_ctl.sh", 0o755),
+            ("celmusper/sbin/home/wired_mtu_ctl.sh", 0o755),
+            ("celmusper/sbin/home/endpoint_extra_ctl.sh", 0o755),
+            ("celmusper/www/assets/custom-r30.js", 0o644),
+            ("celmusper/www/assets/custom-r30.css", 0o644),
+        ]
+        for rel, mode in overlay_files:
+            copy_with_mode(OVERLAY_DIR / rel, work / rel, mode)
+
+        busybox = work / "bin/busybox"
+        if busybox.is_file():
+            os.chmod(busybox, 0o4755)
+
+        tmp_squashfs = target_dir / "_tmp_rootfs.squashfs"
+        print("  3. Repacking rootfs.squashfs (gzip, 128K blocks, root:root)...")
+        subprocess.run(
+            [
+                mksquashfs,
+                str(work),
+                str(tmp_squashfs),
+                "-comp", "gzip",
+                "-b", "131072",
+                "-all-root",
+                "-noappend",
+                "-no-xattrs",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+
+    print(f"  Repacked in {time.time() - t0:.1f}s ({tmp_squashfs.stat().st_size / (1024*1024):.1f} MB)")
+
+    sq_sha = sha512_file(tmp_squashfs)
+    manifest_bytes = f"{sq_sha}  ./rootfs.squashfs\n".encode("utf-8")
+    rootfs_tar_gz = target_dir / "rootfs.tar.gz"
+    with tarfile.open(rootfs_tar_gz, "w:gz") as tg:
+        tg.add(tmp_squashfs, arcname="./rootfs.squashfs")
+        tg.addfile(make_tarinfo("./MANIFEST.sha512", manifest_bytes, 0o644), io.BytesIO(manifest_bytes))
+    tmp_squashfs.unlink()
+
+    (target_dir / "rootfs.tar.gz.sha512").write_text(f"{sha512_file(rootfs_tar_gz)}  rootfs.tar.gz\n", encoding="utf-8")
+
+    install_tar_gz = target_dir / "install.tar.gz"
+    install_sh_bytes = patch_install_sh(stock_install_sh.read_bytes(), rootfs_build, ota_build)
+    with tarfile.open(install_tar_gz, "w:gz") as tg:
+        tg.addfile(make_tarinfo("install.sh", install_sh_bytes, 0o755), io.BytesIO(install_sh_bytes))
+    (target_dir / "install.tar.gz.sha512").write_text(f"{sha512_file(install_tar_gz)}  install.tar.gz\n", encoding="utf-8")
+
+    (target_dir / "build").write_text(f"{ota_build}\n", encoding="utf-8")
+    (target_dir / "version").write_text(f"{version_str}\n", encoding="utf-8")
+    (target_dir / "kernel_version").write_text("2\n", encoding="utf-8")
+    (target_dir / "musicapps_version").write_text("2\n", encoding="utf-8")
+
+    features = [
+        "• Added Scream, OAAT (Tune Bridge), and Squeezelite endpoints with Web UI settings",
+        "• CelMusper Transport now works as a normal independent toggle without forced page redirect",
+        "• Fixed Roon Bridge 2.x startup after update (shows installed version on home screen)",
+        "• Added CelCast Streaming Volume Mode setting (default: Fixed / Bit-Perfect + DSD)",
+        "• Added Wired Ethernet MTU setting under System Settings -> Network",
+        "• Fixed Static/DHCP switch starting stopped services",
+        "• Easy rollback: check for updates from www.celaudio.com to restore official 5.1.0",
+    ]
+    note = f"{version_str}\n\n" + "\n".join(features) + "\n"
+    for fname in ("releasenote", "releasenote_en", "releasenote_cn"):
+        (target_dir / fname).write_text(note, encoding="utf-8")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Build custom ARMv7 DAC 5.1.0 OTA firmware from source")
+    parser.add_argument("--build", default="2268", help="OTA server build number (default: 2268)")
+    parser.add_argument("--variant", choices=["both", "gdac", "dr70"], default="both", help="Which OTA variants to build (default: both)")
+    parser.add_argument("--version", default="", help="Display version string")
+    parser.add_argument("--stock-dir", default=str(DEFAULT_STOCK_DIR), help="Stock OTA cache directory")
+    parser.add_argument("--bins-dir", default=str(DEFAULT_BINS_DIR), help="Compiled armv7hf binaries directory")
+    parser.add_argument("--output", default="", help="Output directory (default: dist/dac-custom-build<build>)")
+    args = parser.parse_args()
+
+    unsquashfs = shutil.which("unsquashfs")
+    mksquashfs = shutil.which("mksquashfs")
+    if not unsquashfs or not mksquashfs:
+        print("ERROR: unsquashfs and mksquashfs (squashfs-tools) are required. Run via ./build.sh dac (uses Docker automatically).", file=sys.stderr)
+        return 1
+
+    bins_dir = Path(args.bins_dir)
+    for req_bin in ("scream", "tune-bridge", "squeezelite"):
+        if not (bins_dir / req_bin).is_file():
+            print(f"ERROR: Missing compiled binary {bins_dir / req_bin}. Run ./build_binaries.sh dac first.", file=sys.stderr)
+            return 1
+
+    version_str = args.version or f"CelMusperOS@G 5.1.0-custom-public (build {args.build})"
+    stock_sq, stock_in = ensure_stock_files(Path(args.stock_dir))
+    out_root = Path(args.output) if args.output else (ROOT_DIR / "dist" / f"dac-custom-build{args.build}")
+
+    if args.variant in ("both", "gdac"):
+        build_variant(out_root / "firmware" / "GDAC", stock_sq, stock_in, bins_dir, args.build, "2266", version_str, unsquashfs, mksquashfs)
+    if args.variant in ("both", "dr70"):
+        build_variant(out_root / "firmware" / "DR70", stock_sq, stock_in, bins_dir, args.build, "999", version_str, unsquashfs, mksquashfs)
+
+    print(f"=== DAC Build complete: {out_root / 'firmware'} ===")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

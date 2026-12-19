@@ -1,0 +1,14 @@
+# Build outputs & local caches (never commit stock firmware or compiled binaries)
+/build/
+/cache/
+/dist/
+*.zip
+*.tar.gz
+*.tar.xz
+*.squashfs
+!docker/Dockerfile.squashfs
+*.sha512
+__pycache__/
+*.pyc
+.DS_Store
+diff_report*.html
