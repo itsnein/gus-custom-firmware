@@ -50,34 +50,139 @@ Supports **R30** *(live-verified)*, **X30**, **R26II**, **X26III**, **DR70**, an
 
 ---
 
-## Quick Start: Build From Source
+## Step 1: Build From Source
 
 ### Prerequisites
 - **Docker** (with Buildx enabled — included in Docker Desktop on macOS/Windows and modern Docker Engine on Linux)
-- **Python 3.10+** and `bash`
-- Optional: `xz` (`brew install xz` / `apt install xz-utils`) for faster multithreaded S26 repacking, and `zip` if using `--zip`.
+- **Python 3.10+**, **Git**, and **`bash`**
+- Optional: `xz` (`brew install xz` / `apt install xz-utils`) for faster multithreaded S26 repacking, and `zip` if passing `--zip`
 
-### Build Commands
-
+First, clone this repository:
 ```bash
-# Build S26 custom OTA (downloads stock 2273, compiles x86_64 binaries, patches, verifies)
-./build.sh s26
-
-# Build ARMv7 DAC custom OTA (GDAC + DR70 variants, cross-compiles armv7hf binaries, verifies)
-./build.sh dac
-
-# Build both targets and package distributable ZIPs (including source/ rebuild scripts)
-./build.sh all --zip
+git clone https://github.com/itsnein/gus-custom-firmware.git
+cd gus-custom-firmware
 ```
 
-Optional flags:
-- `--zip` — also package `dist/<target>-custom-build<N>.zip` (includes ready-to-run OTA server, `diff_report.html`, `THIRD_PARTY_LICENSES.md`, and `source/` so recipients can rebuild from scratch).
-- `--skip-bins` — reuse already-compiled binaries in `build/bins/<target>/` for fast iteration on scripts/UI.
-- `--no-verify` — skip generating `diff_report.html`.
-- `--stock-dir PATH` — use a pre-downloaded stock OTA directory instead of `cache/`.
+### Build for S26
+```bash
+./build.sh s26
+```
+This automatically:
+1. Compiles `scream` and `tune-bridge` (`v0.2.9`) for `x86_64` Linux from pinned upstream Git commits inside Docker.
+2. Downloads official stock `6.0.0` (`build 2273`) and verifies its pinned SHA-512 checksums.
+3. Applies our text patches & overlays into `dist/s26-custom-build2277/firmware/S26/`.
+4. Generates a byte-for-byte audit report at `dist/s26-custom-build2277/diff_report.html`.
 
-### Flash & Roll Back
-After building, follow the generated `dist/<target>/README.md` (or [s26/README.md](s26/README.md) / [dac/README.md](dac/README.md)) to serve the OTA locally with `docker compose up -d` — **zero SSH required**, installs into the inactive A/B partition, and rolls back to official stock firmware in 1 click from the Web UI.
+### Build for ARMv7 DACs (Example: R30 — also covers X30, R26II, X26III, DR70, DR80)
+```bash
+./build.sh dac
+```
+This automatically:
+1. Cross-compiles `scream`, `squeezelite`, and `tune-bridge` (`v0.2.9`) for `armv7hf` Linux from pinned upstream Git commits inside Docker.
+2. Downloads official stock `5.1.0` (`build 2267`) and verifies its pinned SHA-512 checksums.
+3. Builds both `firmware/GDAC` (R30 / X30 / R26II / X26III / DR80, inner build `2266`) and `firmware/DR70` (inner build `999`) inside a clean Linux SquashFS container into `dist/dac-custom-build2268/`.
+4. Generates a byte-for-byte audit report at `dist/dac-custom-build2268/diff_report.html`.
+
+### Build Both & Optional Flags
+```bash
+./build.sh all --zip
+```
+- `--zip` — also creates `dist/<target>-custom-build<N>.zip` containing the ready-to-run OTA server, `diff_report.html`, `THIRD_PARTY_LICENSES.md`, and `source/` so recipients can verify or rebuild from scratch.
+- `--skip-bins` — reuse already-compiled binaries in `build/bins/<target>/` for faster rebuilds when editing scripts/UI.
+- `--no-verify` — skip generating `diff_report.html`.
+- `--stock-dir PATH` — use a pre-downloaded stock OTA directory instead of downloading into `cache/`.
+
+---
+
+## Step 2: Update Your Device (Zero SSH, Works Behind Any Router)
+
+> **Prerequisites:** Your PC/Mac must be on the **same LAN subnet** as your device with Docker running, and ports `80` (HTTP) and `53` (DNS) available on the host.
+> - **S26:** device should already be on **5.1.1 or 6.0.0**.
+> - **R30 / X30 / R26II / X26III / DR70 / DR80:** device should already be on **5.0 or 5.1**.
+
+### Updating S26
+
+1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
+   ```bash
+   cd dist/s26-custom-build2277
+   ```
+   - **macOS / Linux:**
+     ```bash
+     OTA_HOST_IP=192.168.1.50 docker compose up -d
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     $env:OTA_HOST_IP="192.168.1.50"; docker compose up -d
+     ```
+   Quick sanity check:
+   ```bash
+   curl http://localhost/firmware/S26/build
+   # Expected output: 2277
+   ```
+
+2. **Point S26's temporary DNS to your PC/Mac:**
+   - Open your S26 Web UI → **Network** → **Static Network**.
+   - Enter your S26's current IP, subnet mask, gateway, and set **DNS = `<your PC/Mac LAN IP>`** (e.g. `192.168.1.50`). Apply.
+
+3. **Run the upgrade in the S26 Web UI:**
+   - Go to **System Upgrade → Check for Update**.
+   - Confirm it shows **`6.0.0-custom-public (build 2277)`** and review the release notes.
+   - Click **Upgrade** → wait for **Upgrade Complete** → click **Reboot**.
+
+4. **Stop Docker:**
+   ```bash
+   docker compose down
+   ```
+
+---
+
+### Updating R30 (and X30 / R26II / X26III / DR70 / DR80)
+
+1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
+   ```bash
+   cd dist/dac-custom-build2268
+   ```
+   - **macOS / Linux:**
+     ```bash
+     OTA_HOST_IP=192.168.1.50 docker compose up -d
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     $env:OTA_HOST_IP="192.168.1.50"; docker compose up -d
+     ```
+   Quick sanity check (works for `R30`, `X30`, `R26II`, `X26III`, `DR70`, `DR80`):
+   ```bash
+   curl http://localhost/firmware/R30/build
+   # Expected output: 2268
+   ```
+
+2. **Point R30's temporary DNS to your PC/Mac:**
+   - Open your R30 Web UI → **Network** → **Static Network**.
+   - Enter your R30's current IP, subnet mask, gateway, and set **DNS = `<your PC/Mac LAN IP>`** (e.g. `192.168.1.50`). Apply.
+
+3. **Run the upgrade in the R30 Web UI:**
+   - Go to **System Settings → System → System Upgrade → Check for Update**.
+   - Confirm it shows **`5.1.0-custom-public (build 2268)`**.
+   - Click **Upgrade** → wait for **Completed** → click **Reboot**.
+
+4. **Stop Docker:**
+   ```bash
+   OTA_HOST_IP=192.168.1.50 docker compose down
+   ```
+   *(If your device remained on Static Network after reboot, switch it back to DHCP or restore your router's DNS.)*
+
+---
+
+## Step 3: 1-Click Rollback to Official Stock Firmware
+
+No Docker and no SSH required on either S26 or ARMv7 DACs:
+1. Make sure `docker compose down` has been run and your device is back on normal DHCP / router DNS.
+2. Open the device Web UI → **System Upgrade → Check for Update**.
+3. The official `www.celaudio.com` server will offer the official stock firmware:
+   - **S26:** stock `6.0.0 (build 2273)` (`2273 >` inner `2272`)
+   - **R30 / X30 / R26II / X26III / DR80:** stock `5.1.0 (build 2267)` (`2267 >` inner `2266`)
+   - **DR70:** stock `5.1.0 (build 1000)` (`1000 >` inner `999`)
+4. Click **Upgrade → Reboot** to return to 100% official stock firmware.
 
 ---
 
