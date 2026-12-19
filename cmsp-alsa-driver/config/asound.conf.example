@@ -1,0 +1,12 @@
+# Optional /etc/asound.conf snippet for standard ALSA apps (aplay, MPD, Squeezelite).
+# Roon Server (RAATServer) does NOT need this — it uses LD_PRELOAD virtual ALSA cards.
+
+pcm.cmsp {
+    type cmsp
+    # Optional explicit target (omit to auto-select the first mDNS-discovered CMSP endpoint):
+    # target "192.168.1.101:5700"
+    hint {
+        show on
+        description "CMSP v2 Network Audio Endpoint"
+    }
+}

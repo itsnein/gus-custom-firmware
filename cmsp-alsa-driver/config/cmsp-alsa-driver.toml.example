@@ -1,0 +1,38 @@
+# CMSP v2 Virtual ALSA Host Driver Configuration
+# Default search paths:
+#   1. $CMSP_DRIVER_CONFIG
+#   2. /etc/cmsp-alsa-driver.toml
+#   3. /usr/local/etc/cmsp-alsa-driver.toml
+#   4. /musicapps/custom/cmsp/cmsp_driver.toml
+
+# Automatically discover `_celmusper-transport._tcp.local.` endpoints via mDNS
+auto_discover = true
+
+# Ignore endpoints running on this host's own IPv4 addresses (prevents self-loopback)
+exclude_local = true
+
+# Receiver pre-roll buffer before playback starts (ms, 50..5000)
+start_play_time_ms = 200
+
+# Receiver ALSA period size (0 = receiver default, or 64..16384)
+period_size = 1024
+
+# Receiver TCP telemetry/NACK report interval (ms, 20..1000)
+report_interval_ms = 50
+
+# UDP audio payload size in bytes (must be one of: 96, 192, 288, 360, 720, 1440)
+# 1440 = default near-MTU; 96 = ultra-small packet cadence (higher pps)
+payload_size = 1440
+
+# Number of recent UDP packets cached for selective NACK retransmission
+retransmit_window = 1024
+
+# Optional diagnostic log file (can also be overridden via CMSP_DRIVER_LOG)
+# log_file = "/tmp/cmsp-alsa-driver.log"
+
+# Optional static/pinned CMSP endpoints (shown immediately without waiting for mDNS)
+# [[targets]]
+# name = "Gustard R30"
+# addr = "192.168.1.101:5700"
+# id = "R30"
+# card_index = 0

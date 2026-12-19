@@ -1,12 +1,18 @@
 # syntax=docker/dockerfile:1
-# Builds x86_64 Linux open-source audio endpoint binaries for S26 (Debian Bookworm glibc 2.36)
-#   - scream       (duncanthrax/scream, MS-PL)
-#   - tune-bridge  (Tune-Audio/oaat v0.2.9, Apache-2.0)
+# Builds x86_64 Linux open-source audio endpoints, virtual ALSA host drivers,
+# and the CelMusper Native DSD shim for S26 (Debian Bookworm glibc 2.36):
+#   - scream                        (duncanthrax/scream, MS-PL)
+#   - tune-bridge                   (Tune-Audio/oaat v0.2.9, Apache-2.0)
+#   - libasound_module_pcm_oaat.so  (itsnein/oaat-alsa-driver, Apache-2.0)
+#   - libasound_module_pcm_cmsp.so  (in-repo cmsp-alsa-driver/, Apache-2.0)
+#   - libfix_stream0_dsd.so         (in-repo s26/src/fix_stream0_dsd.c, Apache-2.0)
 
 FROM rust:bookworm AS builder
 
 ARG SCREAM_COMMIT=d789743c248b11d1df7e5ecc546b1bc60b90cd91
 ARG OAAT_TAG=v0.2.9
+ARG OAAT_DRIVER_REPO=https://github.com/itsnein/oaat-alsa-driver.git
+ARG OAAT_DRIVER_COMMIT=ee0a17cab8035fa13fcfd80f869981b6fcc078ef
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential \
@@ -36,6 +42,31 @@ RUN git clone --depth 1 --branch "${OAAT_TAG}" https://github.com/Tune-Audio/oaa
     && strip target/release/tune-bridge \
     && install -Dm755 target/release/tune-bridge /out/tune-bridge
 
+# 3. Build OAAT Virtual ALSA Host Driver from Git (itsnein/oaat-alsa-driver)
+RUN git clone "${OAAT_DRIVER_REPO}" oaat-alsa-driver \
+    && cd oaat-alsa-driver \
+    && git checkout "${OAAT_DRIVER_COMMIT}" \
+    && cargo build --release --locked \
+    && strip --strip-unneeded target/release/libasound_module_pcm_oaat.so \
+    && install -Dm755 target/release/libasound_module_pcm_oaat.so /out/libasound_module_pcm_oaat.so
+
+# 4. Build CMSP v2 Virtual ALSA Host Driver from in-repo sources (cmsp-alsa-driver/)
+COPY cmsp-alsa-driver/Cargo.toml cmsp-alsa-driver/Cargo.lock /src/cmsp-alsa-driver/
+COPY cmsp-alsa-driver/src /src/cmsp-alsa-driver/src
+RUN cd /src/cmsp-alsa-driver \
+    && cargo build --release --locked \
+    && strip --strip-unneeded target/release/libasound_module_pcm_cmsp.so \
+    && install -Dm755 target/release/libasound_module_pcm_cmsp.so /out/libasound_module_pcm_cmsp.so
+
+# 5. Build CelMusper 6.0.0 Native DSD Direct stream0 shim from in-repo C source
+COPY s26/src/fix_stream0_dsd.c /src/fix_stream0_dsd.c
+RUN gcc -O2 -Wall -Wextra -shared -fPIC -o /out/libfix_stream0_dsd.so /src/fix_stream0_dsd.c -ldl \
+    && strip --strip-unneeded /out/libfix_stream0_dsd.so \
+    && chmod 755 /out/libfix_stream0_dsd.so
+
 FROM scratch AS export
 COPY --from=builder /out/scream /scream
 COPY --from=builder /out/tune-bridge /tune-bridge
+COPY --from=builder /out/libasound_module_pcm_oaat.so /libasound_module_pcm_oaat.so
+COPY --from=builder /out/libasound_module_pcm_cmsp.so /libasound_module_pcm_cmsp.so
+COPY --from=builder /out/libfix_stream0_dsd.so /libfix_stream0_dsd.so

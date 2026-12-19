@@ -1,0 +1,18 @@
+# Default OAAT virtual ALSA driver configuration for S26 Roon Server.
+# To customize persistently across firmware updates, copy this file to:
+#   /musicapps/celmusper/etc/oaat_driver.toml
+
+controller_name = "S26 (Roon OAAT)"
+clock_port = 9742
+fec_group_size = 4
+play_delay_ms = 250
+
+# Automatically discover all active OAAT (tune-bridge) endpoints on the LAN via mDNS
+# and expose each online endpoint as its own virtual ALSA card in Roon.
+auto_discover = true
+
+# Never loop back to this host's own local OAAT endpoint.
+exclude_local = true
+
+log_file = "/tmp/oaat_alsa_driver.log"
+log_level = "info"

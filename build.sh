@@ -17,7 +17,7 @@ set -euo pipefail
 #   5. Bundle rebuild scripts + source/ into the output folder (and optionally a .zip).
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
-S26_BUILD="2277"
+S26_BUILD="2278"
 DAC_BUILD="2268"
 
 if [ $# -lt 1 ]; then
@@ -71,6 +71,10 @@ bundle_sources() {
         cp "${ROOT_DIR}/build_s26_ota.py" "${ROOT_DIR}/verify_s26.py" "${src_dir}/"
         cp "${ROOT_DIR}/docker/Dockerfile.s26-bins" "${src_dir}/docker/"
         cp -R "${ROOT_DIR}/s26" "${src_dir}/s26"
+        mkdir -p "${src_dir}/cmsp-alsa-driver"
+        cp "${ROOT_DIR}/cmsp-alsa-driver/Cargo.toml" "${ROOT_DIR}/cmsp-alsa-driver/Cargo.lock" "${ROOT_DIR}/cmsp-alsa-driver/README.md" "${src_dir}/cmsp-alsa-driver/"
+        cp -R "${ROOT_DIR}/cmsp-alsa-driver/src" "${src_dir}/cmsp-alsa-driver/src"
+        cp -R "${ROOT_DIR}/cmsp-alsa-driver/tests" "${src_dir}/cmsp-alsa-driver/tests"
     else
         cp "${ROOT_DIR}/build_dac_ota.py" "${ROOT_DIR}/verify_dac.py" "${src_dir}/"
         cp "${ROOT_DIR}/docker/Dockerfile.dac-bins" "${ROOT_DIR}/docker/Dockerfile.squashfs" "${src_dir}/docker/"

@@ -26,7 +26,7 @@ jobs:
 
       - name: Check Bash script syntax
         run: |
-          bash -n build.sh build_binaries.sh
+          bash -n build.sh build_binaries.sh cmsp-alsa-driver/build.sh cmsp-alsa-driver/scripts/install-linux.sh
           for f in s26/overlay/celmusper/sbin/home/*.sh \
                    s26/overlay/celmusper/sbin/musicapps/*.sh \
                    s26/overlay/etc/init.d/* \
@@ -40,3 +40,29 @@ jobs:
         run: |
           node --check s26/overlay/celmusper/share/celmusper/vue6/assets/custom-multiapp.js
           node --check dac/overlay/celmusper/www/assets/custom-r30.js
+
+      - name: Compile-check S26 Native DSD stream0 C shim
+        run: |
+          gcc -O2 -Wall -Wextra -Werror -shared -fPIC -o /tmp/libfix_stream0_dsd.so s26/src/fix_stream0_dsd.c -ldl
+          rm -f /tmp/libfix_stream0_dsd.so
+
+  cmsp-driver-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ALSA development headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run cmsp-alsa-driver unit & end-to-end CMSP v2 tests
+        working-directory: cmsp-alsa-driver
+        run: cargo test --locked
+
+      - name: Build cmsp-alsa-driver release shared library
+        working-directory: cmsp-alsa-driver
+        run: cargo build --release --locked
