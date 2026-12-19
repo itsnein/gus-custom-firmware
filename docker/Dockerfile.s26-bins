@@ -12,7 +12,7 @@ FROM rust:bookworm AS builder
 ARG SCREAM_COMMIT=d789743c248b11d1df7e5ecc546b1bc60b90cd91
 ARG OAAT_TAG=v0.2.9
 ARG OAAT_DRIVER_REPO=https://github.com/itsnein/oaat-alsa-driver.git
-ARG OAAT_DRIVER_COMMIT=ee0a17cab8035fa13fcfd80f869981b6fcc078ef
+ARG OAAT_DRIVER_COMMIT=0d1c4ef19323db02b63a23ac945e881bf59247a0
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential \

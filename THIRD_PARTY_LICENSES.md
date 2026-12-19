@@ -39,7 +39,7 @@ During the build (`./build.sh` / `./build_binaries.sh`), the following independe
 
 ## 4. OAAT Virtual ALSA Host Driver (S26 target)
 - **Upstream Repository:** https://github.com/itsnein/oaat-alsa-driver
-- **Pinned Commit:** `ee0a17cab8035fa13fcfd80f869981b6fcc078ef`
+- **Pinned Commit:** `0d1c4ef19323db02b63a23ac945e881bf59247a0`
 - **Build Target:** `libasound_module_pcm_oaat.so` (`x86_64` Linux)
 - **License:** **Apache License, Version 2.0**
 - **License Text:** https://github.com/itsnein/oaat-alsa-driver/blob/main/LICENSE

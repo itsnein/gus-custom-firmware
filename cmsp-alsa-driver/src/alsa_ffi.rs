@@ -172,6 +172,12 @@ struct RealAlsa {
     snd_pcm_open:
         unsafe extern "C" fn(*mut *mut snd_pcm_t, *const c_char, snd_pcm_stream_t, c_int) -> c_int,
     snd_pcm_info: unsafe extern "C" fn(*mut snd_pcm_t, *mut snd_pcm_info_t) -> c_int,
+    snd_pcm_hw_params_any:
+        unsafe extern "C" fn(*mut snd_pcm_t, *mut snd_pcm_hw_params_t) -> c_int,
+    snd_pcm_hw_params_test_rate:
+        unsafe extern "C" fn(*mut snd_pcm_t, *mut snd_pcm_hw_params_t, c_uint, c_int) -> c_int,
+    snd_pcm_hw_params_get_format:
+        unsafe extern "C" fn(*const snd_pcm_hw_params_t, *mut snd_pcm_format_t) -> c_int,
     snd_pcm_ioplug_create:
         unsafe extern "C" fn(*mut snd_pcm_ioplug_t, *const c_char, snd_pcm_stream_t, c_int) -> c_int,
     snd_pcm_ioplug_delete: unsafe extern "C" fn(*mut snd_pcm_ioplug_t) -> c_int,
@@ -245,6 +251,9 @@ fn real_alsa() -> &'static RealAlsa {
             snd_mixer_attach: sym!("snd_mixer_attach"),
             snd_pcm_open: sym!("snd_pcm_open"),
             snd_pcm_info: sym!("snd_pcm_info"),
+            snd_pcm_hw_params_any: sym!("snd_pcm_hw_params_any"),
+            snd_pcm_hw_params_test_rate: sym!("snd_pcm_hw_params_test_rate"),
+            snd_pcm_hw_params_get_format: sym!("snd_pcm_hw_params_get_format"),
             snd_pcm_ioplug_create: sym!("snd_pcm_ioplug_create"),
             snd_pcm_ioplug_delete: sym!("snd_pcm_ioplug_delete"),
             snd_pcm_ioplug_set_param_list: sym!("snd_pcm_ioplug_set_param_list"),
@@ -1187,4 +1196,56 @@ pub unsafe extern "C" fn snd_pcm_info(
         }
     }
     rc
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn snd_pcm_hw_params_any(
+    pcm: *mut snd_pcm_t,
+    params: *mut snd_pcm_hw_params_t,
+) -> c_int {
+    let alsa = real_alsa();
+    let rc = unsafe { (alsa.snd_pcm_hw_params_any)(pcm, params) };
+    // alsa-lib ioplug returns 1 from snd_pcm_hw_params_any(), which causes Roon RAATServer
+    // to treat the device as a generic virtual PCM and skip Native DSD format probing.
+    if rc > 0
+        && !pcm.is_null()
+        && open_pcms().lock().unwrap().contains_key(&(pcm as usize))
+    {
+        return 0;
+    }
+    rc
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn snd_pcm_hw_params_test_rate(
+    pcm: *mut snd_pcm_t,
+    params: *mut snd_pcm_hw_params_t,
+    val: c_uint,
+    dir: c_int,
+) -> c_int {
+    let alsa = real_alsa();
+    if !pcm.is_null() && !params.is_null() {
+        let meta_opt = open_pcms().lock().unwrap().get(&(pcm as usize)).cloned();
+        if let Some(meta) = meta_opt {
+            let mut fmt: snd_pcm_format_t = -1;
+            if unsafe { (alsa.snd_pcm_hw_params_get_format)(params, &mut fmt) } == 0 {
+                if fmt == SND_PCM_FORMAT_DSD_U32_BE || fmt == SND_PCM_FORMAT_DSD_U32_LE {
+                    let req_dsd = match val {
+                        88_200 => Some(64u32),
+                        176_400 => Some(128u32),
+                        352_800 => Some(256u32),
+                        705_600 => Some(512u32),
+                        _ => None,
+                    };
+                    match (req_dsd, meta.card.dsd_max_rate) {
+                        (Some(r), Some(max_d)) if r <= max_d => {}
+                        _ => return -libc::EINVAL,
+                    }
+                } else if val > meta.card.pcm_max_rate {
+                    return -libc::EINVAL;
+                }
+            }
+        }
+    }
+    unsafe { (alsa.snd_pcm_hw_params_test_rate)(pcm, params, val, dir) }
 }
