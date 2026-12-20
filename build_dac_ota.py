@@ -359,7 +359,7 @@ def build_variant(
     (target_dir / "musicapps_version").write_text("2\n", encoding="utf-8")
 
     features = [
-        "• Added Scream, OAAT (Tune Bridge), and Squeezelite endpoints with Web UI settings",
+        "• Added Scream, OAAT (Tune Bridge: 32-bit / 768 kHz PCM + Native DSD), and Squeezelite endpoints with Web UI settings",
         "• CelMusper Transport now works as a normal independent toggle without forced page redirect",
         "• Fixed Roon Bridge 2.x startup after update (shows installed version on home screen)",
         "• Added CelCast Streaming Volume Mode setting (default: Fixed / Bit-Perfect + DSD)",
@@ -374,7 +374,7 @@ def build_variant(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build custom ARMv7 DAC 5.1.0 OTA firmware from source")
-    parser.add_argument("--build", default="2268", help="OTA server build number (default: 2268)")
+    parser.add_argument("--build", default="2269", help="OTA server build number (default: 2269)")
     parser.add_argument("--variant", choices=["both", "gdac", "dr70"], default="both", help="Which OTA variants to build (default: both)")
     parser.add_argument("--version", default="", help="Display version string")
     parser.add_argument("--stock-dir", default=str(DEFAULT_STOCK_DIR), help="Stock OTA cache directory")

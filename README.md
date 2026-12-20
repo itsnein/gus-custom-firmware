@@ -43,7 +43,7 @@ gus-custom-firmware/
 - **Static/DHCP network switch fix** (no longer starts stopped services on IP change).
 - **1-Click Official Rollback** (inner rootfs build `2272 < 2273`).
 
-### ARMv7 DAC Bridges (`dac/`, based on official 5.1.0 build `2267` → custom `2268`)
+### ARMv7 DAC Bridges (`dac/`, based on official 5.1.0 build `2267` → custom `2269`)
 Supports **R30** *(live-verified)*, **X30**, **R26II**, **X26III**, **DR70**, and **DR80** (all 6 share byte-for-byte identical official 5.1.0 rootfs):
 - **Independent toggles for all 7 receivers** including bundled **Scream**, **OAAT (`tune-bridge` v0.2.9)**, and **Squeezelite** (LMS / Lyrion / Daphile, ALSA + DSD + static FLAC/Vorbis/MAD codecs) with inline Web UI settings.
 - **CelMusper Transport (CMT) as a normal independent toggle** — no longer stops other receivers or hijacks the Web UI into a full-screen takeover.
@@ -90,8 +90,8 @@ This automatically:
 This automatically:
 1. Cross-compiles `scream`, `squeezelite`, and `tune-bridge` (`v0.2.9`) for `armv7hf` Linux from pinned upstream Git commits inside Docker.
 2. Downloads official stock `5.1.0` (`build 2267`) and verifies its pinned SHA-512 checksums.
-3. Builds both `firmware/GDAC` (R30 / X30 / R26II / X26III / DR80, inner build `2266`) and `firmware/DR70` (inner build `999`) inside a clean Linux SquashFS container into `dist/dac-custom-build2268/`.
-4. Generates a byte-for-byte audit report at `dist/dac-custom-build2268/diff_report.html`.
+3. Builds both `firmware/GDAC` (R30 / X30 / R26II / X26III / DR80, inner build `2266`) and `firmware/DR70` (inner build `999`) inside a clean Linux SquashFS container into `dist/dac-custom-build2269/`.
+4. Generates a byte-for-byte audit report at `dist/dac-custom-build2269/diff_report.html`.
 
 ### Build Both & Optional Flags
 ```bash
@@ -151,7 +151,7 @@ This automatically:
 
 1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
    ```bash
-   cd dist/dac-custom-build2268
+   cd dist/dac-custom-build2269
    ```
    - **macOS / Linux:**
      ```bash
@@ -164,7 +164,7 @@ This automatically:
    Quick sanity check (works for `R30`, `X30`, `R26II`, `X26III`, `DR70`, `DR80`):
    ```bash
    curl "http://localhost/firmware/R30/build?selftest=1"
-   # Expected output: 2268
+   # Expected output: 2269
    ```
 
 2. **Point R30's temporary DNS to your PC/Mac:**
@@ -173,7 +173,7 @@ This automatically:
 
 3. **Run the upgrade in the R30 Web UI:**
    - Go to **System Settings → System → System Upgrade → Check for Update**.
-   - Confirm it shows **`5.1.0-custom-public (build 2268)`**.
+   - Confirm it shows **`5.1.0-custom-public (build 2269)`**.
    - Click **Upgrade** → wait for **Completed** → click **Reboot**.
 
 4. **Stop Docker:**
