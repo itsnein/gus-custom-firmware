@@ -2,6 +2,12 @@
 
 A **free, non-commercial, community-driven project** dedicated to **fixing stock firmware bugs and limitations** and **introducing new open-source capabilities** for **S26 (6.0.0)** and **ARMv7 DAC network bridges (5.1.0: R30, X30, R26II, X26III, DR70, DR80)** — delivered as a clean-from-source, reproducible custom OTA patcher & builder.
 
+> [!IMPORTANT]
+> **Required Official Baseline Firmware Before Updating:**
+> - **S26:** Upgrade is supported **only from official `6.0.0` (`build 2273`)** (or an existing `6.0.0-custom` build). If your S26 is on `4.x` or `5.1.x`, update to official `6.0.0` from `www.celaudio.com` first.
+> - **ARMv7 DACs (R30, X30, R26II, X26III, DR70, DR80):** Upgrade is supported **only from official `5.1.0`** (`build 2267`, or `build 1000` on DR70 — or an existing `5.1.0-custom` build). If your DAC is on `4.x` or `5.0.x`, update to official `5.1.0` from `www.celaudio.com` first.
+> - The bundled local OTA server (`ota_server.py`) verifies your device's current baseline automatically and hides the custom update option on older firmwares.
+
 > **Disclaimer:** This is an independent, non-commercial open-source build & patch toolkit licensed under **Apache-2.0**. It is **not affiliated with, endorsed by, or supported by** any hardware manufacturer. This repository contains **zero proprietary firmware images and zero precompiled binaries** — the build scripts download the official OTA package directly on your machine, verify its pinned SHA-512 checksum, compile third-party open-source audio endpoints from pinned Git commits inside Docker, and apply transparent text patches.
 
 ---

@@ -2,6 +2,9 @@
 
 A transparent, community-developed patch of official **6.0.0 (`build 2273`)** for the S26, built cleanly from source via https://github.com/itsnein/gus-custom-firmware.
 
+> [!IMPORTANT]
+> **Required Baseline Firmware:** Upgrading is supported **only from official `6.0.0` (`build 2273`)** (or an existing `6.0.0-custom` build). If your S26 is still on `4.x` or `5.1.x`, update to official `6.0.0` from `www.celaudio.com` first (`ota_server.py` automatically hides this custom update on older firmwares).
+
 - **Zero stock compiled binaries modified** — all unchanged files in `rootfs.tar.xz` are byte-for-byte identical to official stock `2273`. All 5 added binaries (`scream`, `tune-bridge` v0.2.9, `libasound_module_pcm_oaat.so`, `libasound_module_pcm_cmsp.so`, and `libfix_stream0_dsd.so`) are open-source components compiled cleanly from pinned Git / in-repo sources (SHA-256 and upstream links listed in `diff_report.html` and `THIRD_PARTY_LICENSES.md`).
 - **Zero SSH / password / kernel changes** — open [`diff_report.html`](./diff_report.html) in any browser to inspect every single line changed.
 - **No SSH access required to install** — installs cleanly through the built-in Web UI updater into the inactive A/B slot.

@@ -167,7 +167,7 @@ def probe_device_model_get(ip: str, timeout: float = 0.6) -> dict[str, str] | No
 
 
 class SubnetDiscoveryCache:
-    """Caches /24 LAN device probes for 15s when running behind Docker Desktop NAT."""
+    """Caches /24 LAN device probes for 10 minutes when running behind Docker Desktop NAT."""
 
     def __init__(self, ota_host_ip: str, explicit_device_ip: str) -> None:
         self.ota_host_ip = ota_host_ip.strip()
@@ -187,7 +187,7 @@ class SubnetDiscoveryCache:
     def _scan_subnet24(self) -> list[dict[str, str]]:
         now = time.monotonic()
         with self._lock:
-            if self._cached_devices and (now - self._cache_at) < 15.0:
+            if self._cached_devices and (now - self._cache_at) < 600.0:
                 return list(self._cached_devices)
 
         try:
@@ -200,7 +200,7 @@ class SubnetDiscoveryCache:
         ]
         found: list[dict[str, str]] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=48) as pool:
-            futures = [pool.submit(probe_device_model_get, ip, 0.35) for ip in candidates]
+            futures = [pool.submit(probe_device_model_get, ip, 1.2) for ip in candidates]
             for fut in concurrent.futures.as_completed(futures):
                 res = fut.result()
                 if res is not None:
