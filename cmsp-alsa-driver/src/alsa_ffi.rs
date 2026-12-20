@@ -15,7 +15,10 @@ use crate::convert::{
     SND_PCM_FORMAT_S32_LE,
 };
 use crate::protocol::CmspFormat;
-use crate::registry::{MAX_VIRTUAL_CARDS, VIRTUAL_CARD_BASE, VirtualCmspCard, registry};
+use crate::registry::{
+    MAX_VIRTUAL_CARDS, VIRTUAL_CARD_BASE, VirtualCmspCard, apply_dac_info,
+    probe_endpoint_capabilities, registry, truncate_utf8,
+};
 use crate::sender::CmspStreamHandle;
 
 // ---- ALSA C ABI types & constants (Linux alsa-lib 1.2.x) ----
@@ -322,7 +325,8 @@ unsafe fn write_c_field(base: *mut u8, offset: usize, cap: usize, text: &str) {
     unsafe {
         let dst = std::slice::from_raw_parts_mut(base.add(offset), cap);
         dst.fill(0);
-        let bytes = text.as_bytes();
+        let safe = truncate_utf8(text, cap.saturating_sub(1));
+        let bytes = safe.as_bytes();
         let n = bytes.len().min(cap.saturating_sub(1));
         dst[..n].copy_from_slice(&bytes[..n]);
     }
@@ -623,6 +627,16 @@ unsafe extern "C" fn ioplug_hw_params(
             &ctx.card.supported_formats,
         ) {
             Ok(spec) => {
+                // Enforce hardware PCM / DSD rate ceilings even for ALSA CLI clients (`aplay`, `mpd`)
+                // that call `snd_pcm_hw_params_set_rate` directly without `snd_pcm_hw_params_test_rate`.
+                if let Some(req_dsd) = spec.dsd_multiplier() {
+                    match ctx.card.dsd_max_rate {
+                        Some(max_d) if req_dsd <= max_d => {}
+                        _ => return -libc::EINVAL,
+                    }
+                } else if spec.alsa_rate > ctx.card.pcm_max_rate {
+                    return -libc::EINVAL;
+                }
                 debug!(
                     target = %ctx.card.addr,
                     alsa_format = (*io).format,
@@ -672,6 +686,15 @@ unsafe extern "C" fn ioplug_prepare(io: *mut snd_pcm_ioplug_t) -> c_int {
             error!(error = %e, target = %ctx.card.addr, "CMSP prepare failed");
             return -libc::EIO;
         }
+
+        // Re-arm timerfd in SND_PCM_STATE_PREPARED so poll()-first non-blocking ALSA clients
+        // (`mpv`, PipeWire, `ffmpeg`, or post-XRUN prepare) receive immediate POLLOUT readiness.
+        let period_ns = if (*io).rate > 0 && (*io).period_size > 0 {
+            ((*io).period_size as u64 * 1_000_000_000) / ((*io).rate as u64 * 2)
+        } else {
+            2_000_000
+        };
+        ctx.arm_timer(period_ns);
         0
     })
     .unwrap_or(-libc::EIO)
@@ -719,6 +742,23 @@ unsafe extern "C" fn ioplug_drain(io: *mut snd_pcm_ioplug_t) -> c_int {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        // Also allow the remote receiver's ~200-250 ms pre-roll ring buffer (plus short sub-buffer clips
+        // where `ioplug_start` never ran) to finish playing out on the DAC before close/flush.
+        if ctx.written_frames > 0 && (*io).rate > 0 {
+            let unplayed = if ctx.running {
+                0
+            } else {
+                ctx.written_frames
+                    .saturating_sub(ctx.played_frames_f64.floor() as u64)
+            };
+            let local_ms = (unplayed * 1000) / (*io).rate as u64;
+            let remote_ms = (ctx.target_buf_s * 1000.0).round().max(0.0) as u64;
+            let wait_ms = (local_ms + remote_ms).min(2500);
+            if wait_ms > 0 {
+                std::thread::sleep(Duration::from_millis(wait_ms));
+            }
+        }
+        ctx.played_frames_f64 = ctx.written_frames as f64;
         ctx.disarm_timer();
         ctx.running = false;
         ctx.draining = false;
@@ -755,6 +795,9 @@ unsafe extern "C" fn ioplug_pause(io: *mut snd_pcm_ioplug_t, enable: c_int) -> c
 unsafe extern "C" fn ioplug_pointer(io: *mut snd_pcm_ioplug_t) -> snd_pcm_sframes_t {
     catch_unwind(|| unsafe {
         let ctx = &mut *((*io).private_data as *mut IoplugContext);
+        if ctx.running && ctx.stream.is_aborted() {
+            return -libc::EIO as snd_pcm_sframes_t;
+        }
         let buf_sz = (*io).buffer_size as u64;
         if buf_sz == 0 {
             return 0;
@@ -774,6 +817,9 @@ unsafe extern "C" fn ioplug_delay(
             return -libc::EINVAL;
         }
         let ctx = &mut *((*io).private_data as *mut IoplugContext);
+        if ctx.stream.is_aborted() {
+            return -libc::EIO;
+        }
         let played = ctx.current_played_frames(monotonic_ns());
         let local_queued = ctx.written_frames.saturating_sub(played);
         // Keep snd_pcm_delay smooth (no 50 ms TCP report stair-steps that confuse RAAT clock sync)
@@ -795,6 +841,10 @@ unsafe extern "C" fn ioplug_poll_revents(
             return -libc::EINVAL;
         }
         let ctx = &mut *((*io).private_data as *mut IoplugContext);
+        if ctx.stream.is_aborted() {
+            *revents = (libc::POLLERR | libc::POLLOUT) as c_ushort;
+            return 0;
+        }
         let played = ctx.current_played_frames(monotonic_ns());
         let queued = ctx.written_frames.saturating_sub(played);
         let buf_size = ((*io).buffer_size as u64).max(1);
@@ -830,6 +880,9 @@ unsafe extern "C" fn ioplug_transfer(
             return 0;
         }
         let ctx = &mut *((*io).private_data as *mut IoplugContext);
+        if ctx.stream.is_aborted() {
+            return -libc::EIO as snd_pcm_sframes_t;
+        }
         let Some(spec) = ctx.spec else {
             return -libc::EINVAL as snd_pcm_sframes_t;
         };
@@ -942,22 +995,28 @@ pub unsafe extern "C" fn _snd_pcm_cmsp_open(
 
         let reg = registry();
         let card = if let Some(addr) = explicit_target {
-            VirtualCmspCard {
+            let mut c = VirtualCmspCard {
                 card_num: -1,
                 card_id: "CMSPCLI".into(),
                 card_name: format!("CMSP ({addr})"),
                 long_name: format!("CMSP Direct ({addr})"),
                 addr,
+                device_uuid: None,
+                mdns_fullname: None,
                 dac_card_index: 0,
                 supported_formats: VirtualCmspCard::default_formats(),
                 pcm_max_rate: 768_000,
                 dsd_max_rate: Some(512),
                 channels_max: 2,
-                probed: true,
+                probed: false,
                 online: true,
                 consecutive_failures: 0,
                 is_static: true,
+            };
+            if let Ok(dac) = probe_endpoint_capabilities(addr, None, Duration::from_millis(400)) {
+                apply_dac_info(&mut c, &dac);
             }
+            c
         } else {
             let deadline = std::time::Instant::now() + Duration::from_millis(2500);
             loop {

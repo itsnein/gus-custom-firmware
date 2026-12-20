@@ -31,6 +31,8 @@ pub struct DriverConfig {
     pub retransmit_window: usize,
     /// Optional log file path for diagnostics (can also be overridden via `CMSP_DRIVER_LOG`).
     pub log_file: Option<String>,
+    /// Optional log level filter (e.g. `"info"`, `"debug"`, `"warn"`; overridden by `CMSP_DRIVER_LOG_LEVEL` / `RUST_LOG`).
+    pub log_level: Option<String>,
     /// Optional static/pinned CMSP endpoints (registered immediately before mDNS replies arrive).
     pub targets: Vec<TargetEndpointConfig>,
 }
@@ -58,6 +60,9 @@ impl Default for DriverConfig {
             payload_size: 1440,
             retransmit_window: 1024,
             log_file: std::env::var("CMSP_DRIVER_LOG").ok().filter(|s| !s.is_empty()),
+            log_level: std::env::var("CMSP_DRIVER_LOG_LEVEL")
+                .ok()
+                .filter(|s| !s.is_empty()),
             targets: Vec::new(),
         }
     }
@@ -103,6 +108,11 @@ impl DriverConfig {
             && !env_log.is_empty()
         {
             cfg.log_file = Some(env_log);
+        }
+        if let Ok(env_lvl) = std::env::var("CMSP_DRIVER_LOG_LEVEL")
+            && !env_lvl.is_empty()
+        {
+            cfg.log_level = Some(env_lvl);
         }
         Ok(cfg)
     }

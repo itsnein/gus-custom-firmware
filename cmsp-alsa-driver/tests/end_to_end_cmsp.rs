@@ -316,3 +316,125 @@ fn end_to_end_pcm24_nack_retransmit_and_dsd64_bit_perfect() {
 
     handle.disconnect();
 }
+
+#[test]
+fn stale_epoch_reports_ignored_and_unexpected_tcp_drop_aborts_stream() {
+    let tcp_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = tcp_listener.local_addr().unwrap();
+    let _udp_sock = UdpSocket::bind(addr).unwrap();
+
+    let server = thread::spawn(move || {
+        let dac = DacInfo {
+            card_index: 0,
+            channels_max: 2,
+            dac_vid: "0x0000".into(),
+            dac_pid: "0x0001".into(),
+            dac_name: "MockDropDAC".into(),
+            altsets: vec![DacAltset {
+                format: "PCM_S24_3LE".into(),
+                max_rate: 192_000,
+                bytes_per_sample: 3,
+                channels: 2,
+                bit_resolution: 24,
+                altset_index: 1,
+                rates: vec![44_100, 96_000, 192_000],
+            }],
+        };
+
+        let (mut tcp, _) = tcp_listener.accept().unwrap();
+        let mut reader = BufReader::new(tcp.try_clone().unwrap());
+
+        // Expect hello -> hello_ack
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let ack = HelloAckMsg {
+            msg_type: "hello_ack".into(),
+            proto_version: 2,
+            extensions: vec![],
+            dacs: vec![dac],
+        };
+        tcp.write_all(&encode_ndjson(&ack).unwrap()).unwrap();
+
+        // Expect audio_setting -> audio_setting_ack
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let sack = AudioSettingAckMsg {
+            msg_type: "audio_setting_ack".into(),
+            card_index: 0,
+            status: "ok".into(),
+            report_interval_ms: 50,
+        };
+        tcp.write_all(&encode_ndjson(&sack).unwrap()).unwrap();
+
+        // Expect flush(epoch=1) -> flush_ack(epoch=1), then inject a STALE epoch=0 report
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let fack = FlushAckMsg {
+            msg_type: "flush_ack".into(),
+            acked_epoch: 1,
+            status: "ok".into(),
+        };
+        tcp.write_all(&encode_ndjson(&fack).unwrap()).unwrap();
+
+        let stale_started = AudioStartedMsg {
+            msg_type: "audio_started".into(),
+            epoch: 0, // stale epoch!
+            start_reason: "epoch_start".into(),
+            audio_mode: "PCM".into(),
+            channels: 2,
+            first_play_seq: 99,
+            sample_rate: 96_000,
+        };
+        tcp.write_all(&encode_ndjson(&stale_started).unwrap())
+            .unwrap();
+        let stale_rep = ReportMsg {
+            msg_type: "report".into(),
+            epoch: 0, // stale epoch!
+            buffer_seconds: 0.99,
+            head_seq: 100,
+            play_seq: 50,
+            lost_count_total: 0,
+            retransmit_count: 0,
+            nack_ranges: vec![],
+        };
+        tcp.write_all(&encode_ndjson(&stale_rep).unwrap()).unwrap();
+        thread::sleep(Duration::from_millis(80));
+
+        // Now abruptly drop TCP connection mid-stream (simulating receiver crash / power-off)
+        let _ = tcp.shutdown(std::net::Shutdown::Both);
+        drop(tcp);
+    });
+
+    let mut handle = CmspStreamHandle::new(addr, 0, DriverConfig::default());
+    let spec = NegotiatedStreamSpec::from_alsa(
+        SND_PCM_FORMAT_S24_LE,
+        96_000,
+        2,
+        &[CmspFormat::PcmS24_3Le],
+    )
+    .unwrap();
+    handle.prepare(spec).unwrap();
+    assert!(!handle.is_aborted());
+
+    // Flush advances current_epoch to 1; server sends stale epoch=0 AudioStarted + Report
+    handle.flush("seek").unwrap();
+    thread::sleep(Duration::from_millis(50));
+    let (buf_s, started, _, _) = handle.telemetry();
+    assert!(
+        !started && buf_s < 0.0,
+        "stale epoch=0 report must be ignored after flush to epoch=1 (got started={started}, buf_s={buf_s})"
+    );
+
+    server.join().unwrap();
+    for _ in 0..40 {
+        if handle.is_aborted() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        handle.is_aborted(),
+        "unexpected receiver TCP close must mark CMSP stream aborted so ALSA returns -EIO"
+    );
+    assert!(handle.push_audio(&[0u8; 64]).is_err());
+}

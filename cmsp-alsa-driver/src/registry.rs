@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -15,13 +16,14 @@ use crate::protocol::{
 
 pub const CMSP_SERVICE_TYPE: &str = "_celmusper-transport._tcp.local.";
 
-/// Virtual ALSA card range 24..31 — intentionally disjoint from `oaat-alsa-driver` (100+)
-/// so both shims can be loaded simultaneously in `LD_PRELOAD` for Roon Server.
+/// Virtual ALSA card range 24..39 — intentionally disjoint from physical cards (0..23) and
+/// `oaat-alsa-driver` (100..115) so both shims can be loaded simultaneously in `LD_PRELOAD`.
 pub const VIRTUAL_CARD_BASE: i32 = 24;
-pub const MAX_VIRTUAL_CARDS: i32 = 8;
+pub const MAX_VIRTUAL_CARDS: i32 = 16;
 
-const HEALTH_POLL_INTERVAL: Duration = Duration::from_secs(5);
-const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_millis(350);
+const HEALTH_POLL_INTERVAL: Duration = Duration::from_secs(10);
+const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_millis(400);
+const MDNS_VERIFY_TIMEOUT: Duration = Duration::from_secs(3);
 const OFFLINE_FAILURE_THRESHOLD: u8 = 2;
 
 #[derive(Debug, Clone)]
@@ -31,6 +33,8 @@ pub struct VirtualCmspCard {
     pub card_name: String,
     pub long_name: String,
     pub addr: SocketAddr,
+    pub device_uuid: Option<String>,
+    pub mdns_fullname: Option<String>,
     pub dac_card_index: u8,
     pub supported_formats: Vec<CmspFormat>,
     pub pcm_max_rate: u32,
@@ -58,7 +62,7 @@ pub struct CmspRegistry {
     local_ips: HashSet<Ipv4Addr>,
     cards: Mutex<Vec<VirtualCmspCard>>,
     active_streams: Mutex<HashMap<SocketAddr, usize>>,
-    mdns_fullname_to_addr: Mutex<HashMap<String, SocketAddr>>,
+    poll_tick: AtomicU64,
     _daemon: Option<ServiceDaemon>,
 }
 
@@ -172,7 +176,7 @@ fn tcp_reachable(addr: SocketAddr, timeout: Duration) -> bool {
     TcpStream::connect_timeout(&addr, timeout).is_ok()
 }
 
-fn apply_dac_info(card: &mut VirtualCmspCard, dac: &DacInfo) {
+pub(crate) fn apply_dac_info(card: &mut VirtualCmspCard, dac: &DacInfo) {
     card.dac_card_index = dac.card_index;
     card.channels_max = dac.channels_max.max(2);
 
@@ -264,14 +268,17 @@ impl CmspRegistry {
                 }
                 _ => sanitize_card_id("CMSP", &t.name, &initial_cards),
             };
-            let card_name = format!("{} (CMSP)", t.name);
-            let long_name = format!("{} via CMSP v2 ({})", t.name, t.addr);
+            let card_name = truncate_utf8(&format!("{} (CMSP)", t.name.trim()), 31);
+            let long_name =
+                truncate_utf8(&format!("{} via CMSP v2 ({})", t.name.trim(), t.addr), 79);
             let mut card = VirtualCmspCard {
                 card_num: VIRTUAL_CARD_BASE + i as i32,
                 card_id,
                 card_name,
                 long_name,
                 addr: t.addr,
+                device_uuid: None,
+                mdns_fullname: None,
                 dac_card_index: t.card_index.unwrap_or(0),
                 supported_formats: VirtualCmspCard::default_formats(),
                 pcm_max_rate: 768_000,
@@ -323,7 +330,7 @@ impl CmspRegistry {
             local_ips,
             cards: Mutex::new(initial_cards),
             active_streams: Mutex::new(HashMap::new()),
-            mdns_fullname_to_addr: Mutex::new(HashMap::new()),
+            poll_tick: AtomicU64::new(0),
             _daemon: daemon,
         }
     }
@@ -361,17 +368,38 @@ impl CmspRegistry {
 
     /// Runs one pass of the idle presence check across all known cards (static + mDNS-discovered).
     pub fn poll_health_once(&self) {
-        let snapshot: Vec<(SocketAddr, u8, bool, bool)> = {
+        let tick = self.poll_tick.fetch_add(1, Ordering::Relaxed);
+        let snapshot: Vec<(SocketAddr, u8, bool, bool, Option<String>)> = {
             let cards = self.cards.lock().unwrap();
             cards
                 .iter()
-                .map(|c| (c.addr, c.dac_card_index, c.online, c.probed))
+                .map(|c| {
+                    (
+                        c.addr,
+                        c.dac_card_index,
+                        c.online,
+                        c.probed,
+                        c.mdns_fullname.clone(),
+                    )
+                })
                 .collect()
         };
 
-        for (addr, dac_idx, was_online, was_probed) in snapshot {
+        for (addr, dac_idx, was_online, was_probed, mdns_fullname) in snapshot {
             if self.is_stream_active(addr) {
                 continue;
+            }
+            if let Some(fullname) = mdns_fullname
+                && was_online
+                && was_probed
+            {
+                if let Some(ref d) = self._daemon {
+                    let _ = d.verify(fullname, MDNS_VERIFY_TIMEOUT);
+                }
+                // Run a fallback TCP port check only every 30s (every 3rd 10s tick) to minimize socket churn
+                if !tick.is_multiple_of(3) {
+                    continue;
+                }
             }
             if !was_online || !was_probed {
                 match probe_endpoint_capabilities(addr, Some(dac_idx), HEALTH_PROBE_TIMEOUT) {
@@ -447,14 +475,20 @@ impl CmspRegistry {
                     .get_property_val_str("dac0_card")
                     .and_then(|s| s.parse::<u8>().ok())
                     .unwrap_or(0);
+                let device_uuid = info
+                    .get_property_val_str("device_uuid")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
                 let display = format_discovered_display(&instance_name, &host_label, dac_name.as_deref());
 
-                self.mdns_fullname_to_addr
-                    .lock()
-                    .unwrap()
-                    .insert(fullname, addr);
-
-                self.register_or_update_discovered(&display, addr, dac_card);
+                self.register_or_update_discovered(
+                    &display,
+                    addr,
+                    dac_card,
+                    device_uuid.as_deref(),
+                    Some(&fullname),
+                );
 
                 std::thread::Builder::new()
                     .name("cmsp-cap-probe".into())
@@ -470,24 +504,57 @@ impl CmspRegistry {
                     .ok();
             }
             ServiceEvent::ServiceRemoved(_ty, fullname) => {
-                if let Some(addr) = self.mdns_fullname_to_addr.lock().unwrap().remove(&fullname) {
-                    let mut cards = self.cards.lock().unwrap();
-                    if let Some(c) = cards.iter_mut().find(|c| c.addr == addr) {
-                        info!(card_id = %c.card_id, %addr, "CMSP endpoint mDNS goodbye — hiding virtual card");
-                        c.online = false;
-                        c.consecutive_failures = OFFLINE_FAILURE_THRESHOLD;
+                let mut cards = self.cards.lock().unwrap();
+                if let Some(c) = cards
+                    .iter_mut()
+                    .find(|c| c.mdns_fullname.as_deref() == Some(fullname.as_str()))
+                {
+                    if c.online {
+                        info!(card_id = %c.card_id, addr = %c.addr, "CMSP endpoint mDNS removed — hiding virtual card");
                     }
+                    c.online = false;
+                    c.consecutive_failures = OFFLINE_FAILURE_THRESHOLD;
                 }
             }
             _ => {}
         }
     }
 
-    fn register_or_update_discovered(&self, display_name: &str, addr: SocketAddr, dac_card: u8) {
+    fn register_or_update_discovered(
+        &self,
+        display_name: &str,
+        addr: SocketAddr,
+        dac_card: u8,
+        device_uuid: Option<&str>,
+        mdns_fullname: Option<&str>,
+    ) {
         let mut cards = self.cards.lock().unwrap();
-        if let Some(existing) = cards.iter_mut().find(|c| c.addr == addr) {
+        // Match by factory device_uuid, mDNS fullname, or IP:port so DHCP IP changes update in place
+        // without creating duplicate cards or exhausting MAX_VIRTUAL_CARDS.
+        if let Some(existing) = cards.iter_mut().find(|c| {
+            c.addr == addr
+                || (device_uuid.is_some() && c.device_uuid.as_deref() == device_uuid)
+                || (mdns_fullname.is_some() && c.mdns_fullname.as_deref() == mdns_fullname)
+        }) {
+            if existing.addr != addr {
+                info!(
+                    card_id = %existing.card_id,
+                    old_addr = %existing.addr,
+                    new_addr = %addr,
+                    "CMSP endpoint IP updated in place"
+                );
+                existing.addr = addr;
+                existing.long_name =
+                    truncate_utf8(&format!("{display_name} via CMSP v2 ({addr})"), 79);
+            }
             if !existing.online {
                 info!(card_id = %existing.card_id, %addr, "CMSP endpoint came back online");
+            }
+            if let Some(u) = device_uuid {
+                existing.device_uuid = Some(u.to_string());
+            }
+            if let Some(f) = mdns_fullname {
+                existing.mdns_fullname = Some(f.to_string());
             }
             existing.online = true;
             existing.consecutive_failures = 0;
@@ -502,7 +569,7 @@ impl CmspRegistry {
         }
         let card_num = VIRTUAL_CARD_BASE + cards.len() as i32;
         let card_id = sanitize_card_id("CMSP", display_name, &cards);
-        let base_card_name = format!("{display_name} (CMSP)");
+        let base_card_name = truncate_utf8(&format!("{display_name} (CMSP)"), 31);
         let card_name = if cards
             .iter()
             .any(|c| c.card_name.eq_ignore_ascii_case(&base_card_name))
@@ -511,11 +578,11 @@ impl CmspRegistry {
                 IpAddr::V4(v4) => format!("#{}", v4.octets()[3]),
                 IpAddr::V6(_) => format!("#{}", cards.len() + 1),
             };
-            format!("{display_name} {suffix} (CMSP)")
+            truncate_utf8(&format!("{display_name} {suffix} (CMSP)"), 31)
         } else {
             base_card_name
         };
-        let long_name = format!("{display_name} via CMSP v2 ({addr})");
+        let long_name = truncate_utf8(&format!("{display_name} via CMSP v2 ({addr})"), 79);
         info!(card_num, %card_id, %card_name, %addr, "discovered CMSP v2 endpoint");
         cards.push(VirtualCmspCard {
             card_num,
@@ -523,6 +590,8 @@ impl CmspRegistry {
             card_name,
             long_name,
             addr,
+            device_uuid: device_uuid.map(str::to_string),
+            mdns_fullname: mdns_fullname.map(str::to_string),
             dac_card_index: dac_card,
             supported_formats: VirtualCmspCard::default_formats(),
             pcm_max_rate: 768_000,
@@ -669,6 +738,21 @@ fn format_discovered_display(instance_name: &str, host_label: &str, dac_name: Op
             }
         }
     }
+}
+
+pub(crate) fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.trim().to_string();
+    }
+    let mut end = 0;
+    for (idx, ch) in s.char_indices() {
+        let next = idx + ch.len_utf8();
+        if next > max_bytes {
+            break;
+        }
+        end = next;
+    }
+    s[..end].trim().to_string()
 }
 
 #[cfg(test)]

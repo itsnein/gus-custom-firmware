@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -29,6 +29,10 @@ struct TelemetryAtomics {
     /// Estimated receiver buffer depth in nanoseconds (`-1` before first `report`).
     est_buf_ns: AtomicI64,
     audio_started: AtomicBool,
+    /// Current `flush_epoch` expected on incoming TCP `report` / `audio_started` messages.
+    current_epoch: AtomicU8,
+    /// Set to `true` when the remote CMSP TCP session drops unexpectedly mid-stream so ALSA returns `-EIO`.
+    aborted: AtomicBool,
     play_seq: AtomicU32,
     lost_count_total: AtomicU64,
     retransmit_count: AtomicU64,
@@ -42,6 +46,8 @@ impl Default for TelemetryAtomics {
         Self {
             est_buf_ns: AtomicI64::new(-1),
             audio_started: AtomicBool::new(false),
+            current_epoch: AtomicU8::new(0),
+            aborted: AtomicBool::new(false),
             play_seq: AtomicU32::new(0),
             lost_count_total: AtomicU64::new(0),
             retransmit_count: AtomicU64::new(0),
@@ -52,7 +58,9 @@ impl Default for TelemetryAtomics {
 }
 
 impl TelemetryAtomics {
-    fn reset_epoch(&self) {
+    fn reset_epoch(&self, epoch: u8) {
+        self.current_epoch.store(epoch, Ordering::Release);
+        self.aborted.store(false, Ordering::Release);
         self.est_buf_ns.store(-1, Ordering::Relaxed);
         self.audio_started.store(false, Ordering::Relaxed);
         self.play_seq.store(0, Ordering::Relaxed);
@@ -71,6 +79,7 @@ struct SharedState {
     flush_acked_epoch: Mutex<Option<u8>>,
     flush_cv: Condvar,
     stopped: AtomicBool,
+    intentional_stop: AtomicBool,
 }
 
 impl SharedState {
@@ -82,6 +91,7 @@ impl SharedState {
             flush_acked_epoch: Mutex::new(None),
             flush_cv: Condvar::new(),
             stopped: AtomicBool::new(false),
+            intentional_stop: AtomicBool::new(false),
         }
     }
 
@@ -180,6 +190,28 @@ impl CmspStreamHandle {
         self.target
     }
 
+    /// True if the remote CMSP receiver closed the TCP control session unexpectedly mid-stream.
+    pub fn is_aborted(&self) -> bool {
+        self.atomics.aborted.load(Ordering::Acquire)
+    }
+
+    fn send_control_nonblocking(&self, cmd: WorkerCmd) {
+        let Some(ref tx) = self.tx else {
+            return;
+        };
+        match tx.try_send(cmd) {
+            Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+            Err(TrySendError::Full(cmd)) => {
+                let tx_clone = tx.clone();
+                let _ = thread::Builder::new()
+                    .name("cmsp-ctl-send".into())
+                    .spawn(move || {
+                        let _ = tx_clone.send(cmd);
+                    });
+            }
+        }
+    }
+
     /// Lock-free telemetry snapshot `(est_buf_seconds, audio_started, play_seq, retransmits_sent)`.
     pub fn telemetry(&self) -> (f64, bool, u32, u64) {
         let ns = self.atomics.est_buf_ns.load(Ordering::Relaxed);
@@ -208,6 +240,9 @@ impl CmspStreamHandle {
     }
 
     pub fn push_audio(&mut self, alsa_bytes: &[u8]) -> Result<(), String> {
+        if self.is_aborted() {
+            return Err("CMSP TCP control session disconnected".into());
+        }
         if alsa_bytes.is_empty() {
             return Ok(());
         }
@@ -230,9 +265,7 @@ impl CmspStreamHandle {
     }
 
     pub fn pause(&mut self, paused: bool) -> Result<(), String> {
-        if let Some(ref tx) = self.tx {
-            let _ = tx.try_send(WorkerCmd::Pause(paused));
-        }
+        self.send_control_nonblocking(WorkerCmd::Pause(paused));
         Ok(())
     }
 
@@ -250,11 +283,9 @@ impl CmspStreamHandle {
             .map_err(|_| "timeout waiting for CMSP flush".to_string())?
     }
 
-    /// Non-blocking fire-and-forget stop so `ioplug_stop` never stalls Roon's `SCHED_FIFO` thread.
+    /// Non-blocking stop so `ioplug_stop` never stalls Roon's `SCHED_FIFO` thread.
     pub fn stop(&mut self, keep_session: bool) {
-        if let Some(ref tx) = self.tx {
-            let _ = tx.try_send(WorkerCmd::Stop { keep_session });
-        }
+        self.send_control_nonblocking(WorkerCmd::Stop { keep_session });
     }
 
     pub fn disconnect(&mut self) {
@@ -346,7 +377,8 @@ impl CmspWorker {
                 }
                 WorkerCmd::Audio(bytes) => {
                     if let Err(e) = self.push_audio(&bytes) {
-                        debug!(target = %self.target, error = %e, "CMSP worker push_audio error");
+                        warn!(target = %self.target, error = %e, "CMSP worker push_audio failed — signaling ALSA -EIO");
+                        self.atomics.aborted.store(true, Ordering::Release);
                     }
                 }
                 WorkerCmd::DrainTail { reply } => {
@@ -388,15 +420,17 @@ impl CmspWorker {
 
         // Reuse active TCP control session if format_id is already in format_map
         if self.tcp_writer.is_some()
-            && !self.shared.stopped.load(Ordering::Relaxed)
+            && !self.shared.stopped.load(Ordering::Acquire)
             && let Some((fid, _)) = self
                 .format_map
                 .iter()
                 .find(|(_, fmt)| *fmt == spec.wire_format)
                 .copied()
         {
-            if self.current_spec.is_some() && self.next_seq > 0 {
+            if self.current_spec.is_some() && (self.next_seq > 0 || self.paused) {
                 let _ = self.flush_internal("prepare");
+            } else {
+                self.atomics.reset_epoch(self.flush_epoch);
             }
             self.current_spec = Some(spec);
             self.current_format_id = fid;
@@ -406,7 +440,7 @@ impl CmspWorker {
 
         // Fresh CMSP v2 session handshake
         self.disconnect();
-        self.atomics.reset_epoch();
+        self.atomics.reset_epoch(0);
         self.atomics
             .set_stream_geometry(spec.alsa_rate, frames_per_pkt);
         self.shared = Arc::new(SharedState::new(
@@ -716,13 +750,15 @@ impl CmspWorker {
         }
         self.flush_epoch = new_epoch;
         self.next_seq = 0;
+        self.paused = false;
         self.shared.clear_ring();
-        self.atomics.reset_epoch();
+        self.atomics.reset_epoch(new_epoch);
         Ok(())
     }
 
     fn disconnect(&mut self) {
-        self.shared.stopped.store(true, Ordering::Relaxed);
+        self.shared.intentional_stop.store(true, Ordering::Release);
+        self.shared.stopped.store(true, Ordering::Release);
         self.shared.flush_cv.notify_all();
         if let Some(tcp) = self.tcp_writer.take() {
             let _ = tcp.shutdown(std::net::Shutdown::Both);
@@ -732,9 +768,10 @@ impl CmspWorker {
             let _ = handle.join();
         }
         self.current_spec = None;
+        self.paused = false;
         self.pending_wire.clear();
         self.shared.clear_ring();
-        self.atomics.reset_epoch();
+        self.atomics.reset_epoch(0);
     }
 }
 
@@ -772,6 +809,11 @@ fn tcp_reader_loop(
                                         .fetch_add(1, Ordering::Relaxed);
                                 }
                             }
+                        }
+
+                        // Ignore stale in-flight reports belonging to a previous flushed epoch
+                        if rep.epoch != shared.atomics.current_epoch.load(Ordering::Acquire) {
+                            continue;
                         }
 
                         let prev_lost = shared
@@ -817,6 +859,9 @@ fn tcp_reader_loop(
                         }
                     }
                     Ok(ReceiverMessage::AudioStarted(st)) => {
+                        if st.epoch != shared.atomics.current_epoch.load(Ordering::Acquire) {
+                            continue;
+                        }
                         debug!(
                             %target,
                             epoch = st.epoch,
@@ -857,6 +902,10 @@ fn tcp_reader_loop(
             }
         }
     }
-    shared.stopped.store(true, Ordering::Relaxed);
+    shared.stopped.store(true, Ordering::Release);
+    if !shared.intentional_stop.load(Ordering::Acquire) {
+        warn!(%target, "CMSP TCP control connection dropped unexpectedly — signaling ALSA -EIO");
+        shared.atomics.aborted.store(true, Ordering::Release);
+    }
     shared.flush_cv.notify_all();
 }
