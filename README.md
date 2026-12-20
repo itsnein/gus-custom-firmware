@@ -14,6 +14,7 @@ gus-custom-firmware/
 ├── build_binaries.sh         # Builds open-source endpoints from pinned Git commits in Docker
 ├── build_s26_ota.py          # Downloads stock S26 6.0.0 (SHA-512 verified) & applies patches
 ├── build_dac_ota.py          # Downloads stock DAC 5.1.0 (SHA-512 verified) & builds GDAC + DR70
+├── ota_server.py             # Baseline-guarded local OTA HTTP server (hides update on unsupported older FW)
 ├── verify_s26.py             # Byte-for-byte audit & HTML diff report vs stock S26 (build 2273)
 ├── verify_dac.py             # Byte-for-byte audit & HTML diff report vs stock DAC (build 2267)
 ├── docker/
@@ -23,7 +24,7 @@ gus-custom-firmware/
 ├── cmsp/                     # Reverse-engineered CMSP v2 protocol technical documentation
 ├── cmsp-alsa-driver/         # Standalone pure-Rust CMSP v2 virtual ALSA host driver (Roon & Linux ALSA)
 ├── s26/                      # S26 6.0.0 overlays, Native DSD C shim source, OTA docker-compose.yml, README.md
-└── dac/                      # ARMv7 DAC 5.1.0 overlays, OTA docker-compose.yml, nginx.conf, README.md
+└── dac/                      # ARMv7 DAC 5.1.0 overlays, OTA docker-compose.yml, README.md
 ```
 
 ---
@@ -105,9 +106,10 @@ This automatically:
 
 ## Step 2: Update Your Device (Zero SSH, Works Behind Any Router)
 
-> **Prerequisites:** Your PC/Mac must be on the **same LAN subnet** as your device with Docker running, and ports `80` (HTTP) and `53` (DNS) available on the host.
-> - **S26:** device should already be on **5.1.1 or 6.0.0**.
-> - **R30 / X30 / R26II / X26III / DR70 / DR80:** device should already be on **5.0 or 5.1**.
+> **Prerequisites & Automatic Baseline Safeguard:** Your PC/Mac must be on the **same LAN subnet** as your device with Docker running, and ports `80` (HTTP) and `53` (DNS) available on the host.
+> - **S26:** must already be on **official `6.0.0 (build 2273)`** (or an existing `6.0.0-custom` build). Devices on `4.x` or `5.1.x` must update to official `6.0.0` from `www.celaudio.com` first.
+> - **R30 / X30 / R26II / X26III / DR70 / DR80:** must already be on **official `5.1.0` (`build 2267`, or `build 1000` on DR70)** (or an existing `5.1.0-custom` build). Devices on `4.x` or `5.0.x` must update to official `5.1.0` from `www.celaudio.com` first.
+> - `ota_server.py` queries the device's baseline firmware before offering an upgrade, automatically hiding the update option on older firmwares. If you have multiple identical devices on the same `/24` subnet, you can optionally pass `DEVICE_IP=<device_lan_ip>` alongside `OTA_HOST_IP`.
 
 ### Updating S26
 
@@ -125,7 +127,7 @@ This automatically:
      ```
    Quick sanity check:
    ```bash
-   curl http://localhost/firmware/S26/build
+   curl "http://localhost/firmware/S26/build?selftest=1"
    # Expected output: 2278
    ```
 
@@ -161,7 +163,7 @@ This automatically:
      ```
    Quick sanity check (works for `R30`, `X30`, `R26II`, `X26III`, `DR70`, `DR80`):
    ```bash
-   curl http://localhost/firmware/R30/build
+   curl "http://localhost/firmware/R30/build?selftest=1"
    # Expected output: 2268
    ```
 

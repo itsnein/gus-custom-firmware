@@ -22,7 +22,7 @@ jobs:
           echo "OK: Repository is 100% source/text only."
 
       - name: Check Python script syntax
-        run: python3 -m py_compile build_s26_ota.py build_dac_ota.py verify_s26.py verify_dac.py
+        run: python3 -m py_compile build_s26_ota.py build_dac_ota.py verify_s26.py verify_dac.py ota_server.py
 
       - name: Check Bash script syntax
         run: |

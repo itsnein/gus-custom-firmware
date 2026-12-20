@@ -176,8 +176,12 @@ struct RealAlsa {
         unsafe extern "C" fn(*mut snd_pcm_t, *mut snd_pcm_hw_params_t) -> c_int,
     snd_pcm_hw_params_test_rate:
         unsafe extern "C" fn(*mut snd_pcm_t, *mut snd_pcm_hw_params_t, c_uint, c_int) -> c_int,
+    snd_pcm_hw_params_test_format:
+        unsafe extern "C" fn(*mut snd_pcm_t, *mut snd_pcm_hw_params_t, snd_pcm_format_t) -> c_int,
     snd_pcm_hw_params_get_format:
         unsafe extern "C" fn(*const snd_pcm_hw_params_t, *mut snd_pcm_format_t) -> c_int,
+    snd_pcm_hw_params_get_rate:
+        unsafe extern "C" fn(*const snd_pcm_hw_params_t, *mut c_uint, *mut c_int) -> c_int,
     snd_pcm_ioplug_create:
         unsafe extern "C" fn(*mut snd_pcm_ioplug_t, *const c_char, snd_pcm_stream_t, c_int) -> c_int,
     snd_pcm_ioplug_delete: unsafe extern "C" fn(*mut snd_pcm_ioplug_t) -> c_int,
@@ -253,7 +257,9 @@ fn real_alsa() -> &'static RealAlsa {
             snd_pcm_info: sym!("snd_pcm_info"),
             snd_pcm_hw_params_any: sym!("snd_pcm_hw_params_any"),
             snd_pcm_hw_params_test_rate: sym!("snd_pcm_hw_params_test_rate"),
+            snd_pcm_hw_params_test_format: sym!("snd_pcm_hw_params_test_format"),
             snd_pcm_hw_params_get_format: sym!("snd_pcm_hw_params_get_format"),
+            snd_pcm_hw_params_get_rate: sym!("snd_pcm_hw_params_get_rate"),
             snd_pcm_ioplug_create: sym!("snd_pcm_ioplug_create"),
             snd_pcm_ioplug_delete: sym!("snd_pcm_ioplug_delete"),
             snd_pcm_ioplug_set_param_list: sym!("snd_pcm_ioplug_set_param_list"),
@@ -436,10 +442,10 @@ fn configure_ioplug_hw_constraints(io: *mut snd_pcm_ioplug_t, card: &VirtualCmsp
 
         let mut formats: Vec<c_uint> = Vec::new();
         let has = |f: CmspFormat| card.supported_formats.is_empty() || card.supported_formats.contains(&f);
-        if has(CmspFormat::PcmS16Le) {
+        if has(CmspFormat::PcmS16Le) || has(CmspFormat::PcmS32Le) {
             formats.push(SND_PCM_FORMAT_S16_LE as c_uint);
         }
-        if has(CmspFormat::PcmS24_3Le) {
+        if has(CmspFormat::PcmS24_3Le) || has(CmspFormat::PcmS32Le) {
             formats.push(SND_PCM_FORMAT_S24_LE as c_uint);
             formats.push(SND_PCM_FORMAT_S24_3LE as c_uint);
         }
@@ -725,10 +731,22 @@ unsafe extern "C" fn ioplug_pause(io: *mut snd_pcm_ioplug_t, enable: c_int) -> c
     catch_unwind(|| unsafe {
         let ctx = &mut *((*io).private_data as *mut IoplugContext);
         let now = monotonic_ns();
-        let _ = ctx.current_played_frames(now);
-        ctx.running = enable == 0;
-        ctx.clock_anchor_ns = now;
-        let _ = ctx.stream.pause(enable != 0);
+        if enable != 0 {
+            let _ = ctx.current_played_frames(now);
+            ctx.running = false;
+            ctx.disarm_timer();
+            let _ = ctx.stream.pause(true);
+        } else {
+            ctx.clock_anchor_ns = now;
+            ctx.running = true;
+            let period_ns = if (*io).rate > 0 && (*io).period_size > 0 {
+                ((*io).period_size as u64 * 1_000_000_000) / ((*io).rate as u64 * 2)
+            } else {
+                2_000_000
+            };
+            ctx.arm_timer(period_ns);
+            let _ = ctx.stream.pause(false);
+        }
         0
     })
     .unwrap_or(0)
@@ -777,20 +795,25 @@ unsafe extern "C" fn ioplug_poll_revents(
             return -libc::EINVAL;
         }
         let ctx = &mut *((*io).private_data as *mut IoplugContext);
-        let mut expirations: u64 = 0;
-        let _ = libc::read(
-            ctx.timer_fd,
-            &mut expirations as *mut u64 as *mut c_void,
-            std::mem::size_of::<u64>(),
-        );
         let played = ctx.current_played_frames(monotonic_ns());
         let queued = ctx.written_frames.saturating_sub(played);
-        let avail = ((*io).buffer_size as u64).saturating_sub(queued);
-        *revents = if !ctx.running || avail >= (*io).period_size as u64 {
-            libc::POLLOUT as c_ushort
+        let buf_size = ((*io).buffer_size as u64).max(1);
+        let period_size = ((*io).period_size as u64).max(1);
+        let avail = buf_size.saturating_sub(queued);
+
+        if avail >= period_size || (!ctx.running && avail > 0) {
+            // Leave timerfd unread (level-triggered) while >= 1 period is available so
+            // multi-period catch-up writes and initial pre-fill proceed without poll stalls.
+            *revents = libc::POLLOUT as c_ushort;
         } else {
-            0
-        };
+            let mut expirations: u64 = 0;
+            let _ = libc::read(
+                ctx.timer_fd,
+                &mut expirations as *mut u64 as *mut c_void,
+                std::mem::size_of::<u64>(),
+            );
+            *revents = 0;
+        }
         0
     })
     .unwrap_or(-libc::EIO)
@@ -1240,8 +1263,49 @@ pub unsafe extern "C" fn snd_pcm_hw_params_test_rate(
                 } else if val > meta.card.pcm_max_rate {
                     return -libc::EINVAL;
                 }
+            } else if val > meta.card.pcm_max_rate {
+                // No single format pinned yet (e.g. Roon RAATServer PCM probing after
+                // snd_pcm_hw_params_any + snd_pcm_hw_params_test_format; DSD probing calls
+                // snd_pcm_hw_params_set_format first): cap PCM rates at pcm_max_rate.
+                return -libc::EINVAL;
             }
         }
     }
     unsafe { (alsa.snd_pcm_hw_params_test_rate)(pcm, params, val, dir) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn snd_pcm_hw_params_test_format(
+    pcm: *mut snd_pcm_t,
+    params: *mut snd_pcm_hw_params_t,
+    fmt: snd_pcm_format_t,
+) -> c_int {
+    let alsa = real_alsa();
+    if !pcm.is_null() && !params.is_null() {
+        let meta_opt = open_pcms().lock().unwrap().get(&(pcm as usize)).cloned();
+        if let Some(meta) = meta_opt {
+            let mut rate: c_uint = 0;
+            let mut dir: c_int = 0;
+            if unsafe { (alsa.snd_pcm_hw_params_get_rate)(params, &mut rate, &mut dir) } == 0
+                && rate > 0
+            {
+                if fmt == SND_PCM_FORMAT_DSD_U32_BE || fmt == SND_PCM_FORMAT_DSD_U32_LE {
+                    let req_dsd = match rate {
+                        88_200 => Some(64u32),
+                        176_400 => Some(128u32),
+                        352_800 => Some(256u32),
+                        705_600 => Some(512u32),
+                        _ => None,
+                    };
+                    match (req_dsd, meta.card.dsd_max_rate) {
+                        (Some(r), Some(max_d)) if r <= max_d => {}
+                        _ => return -libc::EINVAL,
+                    }
+                } else if rate > meta.card.pcm_max_rate {
+                    return -libc::EINVAL;
+                }
+            }
+        }
+    }
+    unsafe { (alsa.snd_pcm_hw_params_test_format)(pcm, params, fmt) }
 }

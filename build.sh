@@ -64,8 +64,8 @@ bundle_sources() {
     rm -rf "${src_dir}"
     mkdir -p "${src_dir}/docker"
 
-    cp "${ROOT_DIR}/LICENSE" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${ROOT_DIR}/build.sh" "${ROOT_DIR}/build_binaries.sh" "${src_dir}/"
-    chmod +x "${src_dir}/build.sh" "${src_dir}/build_binaries.sh"
+    cp "${ROOT_DIR}/LICENSE" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${ROOT_DIR}/build.sh" "${ROOT_DIR}/build_binaries.sh" "${ROOT_DIR}/ota_server.py" "${src_dir}/"
+    chmod +x "${src_dir}/build.sh" "${src_dir}/build_binaries.sh" "${src_dir}/ota_server.py"
 
     if [ "${target}" = "s26" ]; then
         cp "${ROOT_DIR}/build_s26_ota.py" "${ROOT_DIR}/verify_s26.py" "${src_dir}/"
@@ -106,7 +106,7 @@ build_s26() {
         --bins-dir "${ROOT_DIR}/build/bins/s26" \
         --output "${out_dir}"
 
-    cp "${ROOT_DIR}/s26/README.md" "${ROOT_DIR}/s26/docker-compose.yml" "${ROOT_DIR}/s26/nginx.conf" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${out_dir}/"
+    cp "${ROOT_DIR}/s26/README.md" "${ROOT_DIR}/s26/docker-compose.yml" "${ROOT_DIR}/ota_server.py" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${out_dir}/"
 
     if [ "${DO_VERIFY}" -eq 1 ]; then
         python3 "${ROOT_DIR}/verify_s26.py" \
@@ -172,7 +172,7 @@ build_dac() {
         fi
     fi
 
-    cp "${ROOT_DIR}/dac/README.md" "${ROOT_DIR}/dac/docker-compose.yml" "${ROOT_DIR}/dac/nginx.conf" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${out_dir}/"
+    cp "${ROOT_DIR}/dac/README.md" "${ROOT_DIR}/dac/docker-compose.yml" "${ROOT_DIR}/ota_server.py" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${out_dir}/"
     bundle_sources dac "${out_dir}"
     [ "${MAKE_ZIP}" -eq 1 ] && package_zip "${out_dir}"
     echo "=== DAC release ready: ${out_dir} ==="

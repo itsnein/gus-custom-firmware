@@ -20,8 +20,10 @@ NAME=oaat
 load_conf() {
     name="Gustard S26"
     audio_device=""
-    dsd="0"
+    dsd="1"
     port="9740"
+    pcm_max_rate="768000"
+    pcm_max_bits="32"
 
     if [ -f "$CONF" ]; then
         while IFS='=' read -r k v; do
@@ -34,6 +36,8 @@ load_conf() {
                 audio_device) audio_device="$v" ;;
                 dsd)          [ -n "$v" ] && dsd="$v" ;;
                 port)         [ -n "$v" ] && port="$v" ;;
+                pcm_max_rate) [ -n "$v" ] && pcm_max_rate="$v" ;;
+                pcm_max_bits) [ -n "$v" ] && pcm_max_bits="$v" ;;
             esac
         done < "$CONF"
     fi
@@ -47,7 +51,15 @@ case "$1" in
         fi
         [ -x "$DAEMON" ] || { echo "$NAME: missing $DAEMON"; exit 1; }
         load_conf
-        ARGS=(endpoint -n "$name" --port "$port" --no-web-ui)
+        RUNTIME_TOML="/var/run/oaat_runtime.toml"
+        mkdir -p /var/run
+        cat > "$RUNTIME_TOML" <<EOF
+[capabilities]
+pcm_max_rate = ${pcm_max_rate}
+pcm_max_bits = ${pcm_max_bits}
+channels_max = 2
+EOF
+        ARGS=(endpoint -c "$RUNTIME_TOML" -n "$name" --port "$port" --no-web-ui)
         [ -n "$audio_device" ] && ARGS+=(--audio-device "$audio_device")
         [ "$dsd" = "1" ] && ARGS+=(--dsd)
         printf "Starting %s: " "$NAME"

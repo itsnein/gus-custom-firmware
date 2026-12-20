@@ -44,7 +44,7 @@ To rebuild the entire firmware package completely from upstream Git sources + of
 
 ## Step 2: Install on Your S26 (Zero SSH)
 
-> **Prerequisites:** Your S26 should already be on **5.1.1 or 6.0.0**, and your PC/Mac must be on the **same LAN subnet** with **Docker Desktop** (or Docker Engine) running.
+> **Prerequisites & Baseline Safeguard:** Your S26 must already be on **official `6.0.0 (build 2273)`** (or an existing `6.0.0-custom` build), and your PC/Mac must be on the **same LAN subnet** with **Docker Desktop** (or Docker Engine) running. If your S26 is still on `4.x` or `5.1.x`, update to official `6.0.0` from `www.celaudio.com` first (`ota_server.py` automatically hides this custom update on older firmwares).
 
 ### 1. Start the Local OTA + DNS Server
 
@@ -61,7 +61,7 @@ Find your PC/Mac's LAN IP address (for example `192.168.1.50`), open a terminal 
 
 Quick check (optional):
 ```bash
-curl http://localhost/firmware/S26/build
+curl "http://localhost/firmware/S26/build?selftest=1"
 # Expected output: 2278
 ```
 

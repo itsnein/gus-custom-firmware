@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_CONFIG_PATHS: &[&str] = &[
     "/etc/cmsp-alsa-driver.toml",
     "/usr/local/etc/cmsp-alsa-driver.toml",
+    "/musicapps/celmusper/etc/cmsp_driver.toml",
     "/musicapps/custom/cmsp/cmsp_driver.toml",
+    "/celmusper/etc.default/cmsp_driver.toml",
 ];
 
 pub const VALID_PAYLOAD_SIZES: &[usize] = &[96, 192, 288, 360, 720, 1440];
@@ -91,7 +93,8 @@ impl DriverConfig {
         if cfg.period_size != 0 {
             cfg.period_size = cfg.period_size.clamp(64, 16384);
         }
-        cfg.report_interval_ms = cfg.report_interval_ms.clamp(20, 1000);
+        // celmusper-transport v1.3.14 rejects report_interval_ms >= 100 with invalid_report_interval
+        cfg.report_interval_ms = cfg.report_interval_ms.clamp(20, 50);
         if !VALID_PAYLOAD_SIZES.contains(&cfg.payload_size) {
             cfg.payload_size = 1440;
         }

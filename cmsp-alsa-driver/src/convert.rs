@@ -16,8 +16,14 @@ pub const SND_PCM_FORMAT_DSD_U32_BE: i32 = 52;
 pub enum SampleTransform {
     /// Direct zero-copy pass-through (e.g., S16_LE, S24_3LE, S32_LE, FLOAT_LE, DSD_U32_BE).
     Identity,
+    /// ALSA `S16_LE` -> lossless zero-padded `PCM_S32_LE` (`sample << 16`).
+    S16LeToS32Le,
     /// ALSA `S24_LE` (low 3 bytes of 32-bit LE word) -> packed `PCM_S24_3LE`.
     S24Le4ToS24Le3,
+    /// ALSA `S24_LE` (low 3 bytes of 32-bit LE word) -> lossless zero-padded `PCM_S32_LE` (`sample << 8`).
+    S24Le4ToS32Le,
+    /// ALSA `S24_3LE` (packed 3-byte LE) -> lossless zero-padded `PCM_S32_LE` (`sample << 8`).
+    S24Le3ToS32Le,
     /// ALSA `DSD_U32_LE` -> `DSD_U32_BE` (reverse byte order of every 4-byte word).
     SwapU32Bytes,
 }
@@ -54,23 +60,35 @@ impl NegotiatedStreamSpec {
 
         match alsa_format {
             SND_PCM_FORMAT_S16_LE => {
-                if !has(CmspFormat::PcmS16Le) {
-                    return Err("receiver DAC does not advertise PCM_S16_LE".into());
+                if has(CmspFormat::PcmS16Le) {
+                    Ok(Self {
+                        alsa_format,
+                        alsa_rate,
+                        channels,
+                        alsa_frame_bytes: 2 * ch,
+                        wire_format: CmspFormat::PcmS16Le,
+                        wire_sample_rate: alsa_rate,
+                        wire_frame_bytes: 2 * ch,
+                        transform: SampleTransform::Identity,
+                    })
+                } else if has(CmspFormat::PcmS32Le) {
+                    Ok(Self {
+                        alsa_format,
+                        alsa_rate,
+                        channels,
+                        alsa_frame_bytes: 2 * ch,
+                        wire_format: CmspFormat::PcmS32Le,
+                        wire_sample_rate: alsa_rate,
+                        wire_frame_bytes: 4 * ch,
+                        transform: SampleTransform::S16LeToS32Le,
+                    })
+                } else {
+                    Err("receiver DAC does not advertise PCM_S16_LE or PCM_S32_LE".into())
                 }
-                Ok(Self {
-                    alsa_format,
-                    alsa_rate,
-                    channels,
-                    alsa_frame_bytes: 2 * ch,
-                    wire_format: CmspFormat::PcmS16Le,
-                    wire_sample_rate: alsa_rate,
-                    wire_frame_bytes: 2 * ch,
-                    transform: SampleTransform::Identity,
-                })
             }
             SND_PCM_FORMAT_S24_LE => {
                 // ALSA S24_LE is 24-bit sample in low 3 bytes of 4-byte LE container.
-                // Prefer PCM_S24_3LE if supported; otherwise pack cleanly or reject.
+                // Prefer PCM_S24_3LE if supported; otherwise losslessly shift into PCM_S32_LE.
                 if has(CmspFormat::PcmS24_3Le) {
                     Ok(Self {
                         alsa_format,
@@ -82,24 +100,47 @@ impl NegotiatedStreamSpec {
                         wire_frame_bytes: 3 * ch,
                         transform: SampleTransform::S24Le4ToS24Le3,
                     })
+                } else if has(CmspFormat::PcmS32Le) {
+                    Ok(Self {
+                        alsa_format,
+                        alsa_rate,
+                        channels,
+                        alsa_frame_bytes: 4 * ch,
+                        wire_format: CmspFormat::PcmS32Le,
+                        wire_sample_rate: alsa_rate,
+                        wire_frame_bytes: 4 * ch,
+                        transform: SampleTransform::S24Le4ToS32Le,
+                    })
                 } else {
-                    Err("receiver DAC does not advertise PCM_S24_3LE".into())
+                    Err("receiver DAC does not advertise PCM_S24_3LE or PCM_S32_LE".into())
                 }
             }
             SND_PCM_FORMAT_S24_3LE => {
-                if !has(CmspFormat::PcmS24_3Le) {
-                    return Err("receiver DAC does not advertise PCM_S24_3LE".into());
+                if has(CmspFormat::PcmS24_3Le) {
+                    Ok(Self {
+                        alsa_format,
+                        alsa_rate,
+                        channels,
+                        alsa_frame_bytes: 3 * ch,
+                        wire_format: CmspFormat::PcmS24_3Le,
+                        wire_sample_rate: alsa_rate,
+                        wire_frame_bytes: 3 * ch,
+                        transform: SampleTransform::Identity,
+                    })
+                } else if has(CmspFormat::PcmS32Le) {
+                    Ok(Self {
+                        alsa_format,
+                        alsa_rate,
+                        channels,
+                        alsa_frame_bytes: 3 * ch,
+                        wire_format: CmspFormat::PcmS32Le,
+                        wire_sample_rate: alsa_rate,
+                        wire_frame_bytes: 4 * ch,
+                        transform: SampleTransform::S24Le3ToS32Le,
+                    })
+                } else {
+                    Err("receiver DAC does not advertise PCM_S24_3LE or PCM_S32_LE".into())
                 }
-                Ok(Self {
-                    alsa_format,
-                    alsa_rate,
-                    channels,
-                    alsa_frame_bytes: 3 * ch,
-                    wire_format: CmspFormat::PcmS24_3Le,
-                    wire_sample_rate: alsa_rate,
-                    wire_frame_bytes: 3 * ch,
-                    transform: SampleTransform::Identity,
-                })
             }
             SND_PCM_FORMAT_S32_LE => {
                 if !has(CmspFormat::PcmS32Le) {
@@ -204,22 +245,38 @@ impl NegotiatedStreamSpec {
     pub fn convert_into(&self, src: &[u8], dst: &mut Vec<u8>) {
         match self.transform {
             SampleTransform::Identity => dst.extend_from_slice(src),
+            SampleTransform::S16LeToS32Le => {
+                let words = src.len() / 2;
+                dst.reserve(words * 4);
+                for chunk in src.chunks_exact(2) {
+                    dst.extend_from_slice(&[0x00, 0x00, chunk[0], chunk[1]]);
+                }
+            }
             SampleTransform::S24Le4ToS24Le3 => {
                 let words = src.len() / 4;
                 dst.reserve(words * 3);
                 for chunk in src.chunks_exact(4) {
-                    dst.push(chunk[0]);
-                    dst.push(chunk[1]);
-                    dst.push(chunk[2]);
+                    dst.extend_from_slice(&[chunk[0], chunk[1], chunk[2]]);
+                }
+            }
+            SampleTransform::S24Le4ToS32Le => {
+                let words = src.len() / 4;
+                dst.reserve(words * 4);
+                for chunk in src.chunks_exact(4) {
+                    dst.extend_from_slice(&[0x00, chunk[0], chunk[1], chunk[2]]);
+                }
+            }
+            SampleTransform::S24Le3ToS32Le => {
+                let words = src.len() / 3;
+                dst.reserve(words * 4);
+                for chunk in src.chunks_exact(3) {
+                    dst.extend_from_slice(&[0x00, chunk[0], chunk[1], chunk[2]]);
                 }
             }
             SampleTransform::SwapU32Bytes => {
                 dst.reserve(src.len());
                 for chunk in src.chunks_exact(4) {
-                    dst.push(chunk[3]);
-                    dst.push(chunk[2]);
-                    dst.push(chunk[1]);
-                    dst.push(chunk[0]);
+                    dst.extend_from_slice(&[chunk[3], chunk[2], chunk[1], chunk[0]]);
                 }
             }
         }
@@ -286,5 +343,32 @@ mod tests {
         let mut out = Vec::new();
         spec.convert_into(&[0x01, 0x02, 0x03, 0x04], &mut out);
         assert_eq!(out, vec![0x04, 0x03, 0x02, 0x01]);
+    }
+
+    #[test]
+    fn s16_and_s24_pad_losslessly_to_s32_le_on_s32_only_dacs() {
+        let s16_spec = NegotiatedStreamSpec::from_alsa(
+            SND_PCM_FORMAT_S16_LE,
+            44_100,
+            2,
+            &[CmspFormat::PcmS32Le],
+        )
+        .unwrap();
+        assert_eq!(s16_spec.wire_format, CmspFormat::PcmS32Le);
+        let mut out16 = Vec::new();
+        s16_spec.convert_into(&[0x34, 0x12, 0xFE, 0xFF], &mut out16);
+        assert_eq!(out16, vec![0x00, 0x00, 0x34, 0x12, 0x00, 0x00, 0xFE, 0xFF]);
+
+        let s24_spec = NegotiatedStreamSpec::from_alsa(
+            SND_PCM_FORMAT_S24_LE,
+            192_000,
+            2,
+            &[CmspFormat::PcmS32Le],
+        )
+        .unwrap();
+        assert_eq!(s24_spec.wire_format, CmspFormat::PcmS32Le);
+        let mut out24 = Vec::new();
+        s24_spec.convert_into(&[0x56, 0x34, 0x12, 0x00, 0xAA, 0xBB, 0xCC, 0xFF], &mut out24);
+        assert_eq!(out24, vec![0x00, 0x56, 0x34, 0x12, 0x00, 0xAA, 0xBB, 0xCC]);
     }
 }

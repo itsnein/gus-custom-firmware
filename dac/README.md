@@ -46,7 +46,7 @@ To rebuild the entire firmware package completely from upstream Git sources + of
 
 ## Step 2: Install on Your DAC (Zero SSH)
 
-> **Prerequisites:** Your device should already be on **5.0 or 5.1**, and your PC/Mac must be on the **same LAN subnet** with **Docker Desktop** (or Docker Engine) running.
+> **Prerequisites & Baseline Safeguard:** Your DAC must already be on **official `5.1.0` (`build 2267`, or `build 1000` on DR70)** (or an existing `5.1.0-custom` build), and your PC/Mac must be on the **same LAN subnet** with **Docker Desktop** (or Docker Engine) running. If your DAC is still on `4.x` or `5.0.x`, update to official `5.1.0` from `www.celaudio.com` first (`ota_server.py` automatically hides this custom update on older firmwares).
 
 ### 1. Start the Local OTA + DNS Server
 
@@ -63,7 +63,7 @@ Find your PC/Mac's LAN IP address (for example `192.168.1.50`), open a terminal 
 
 Quick check (optional — works for `R30`, `X30`, `R26II`, `X26III`, `DR70`, `DR80`):
 ```bash
-curl http://localhost/firmware/R30/build
+curl "http://localhost/firmware/R30/build?selftest=1"
 # Expected output: 2268
 ```
 

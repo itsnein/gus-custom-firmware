@@ -1,31 +1,22 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use std::os::fd::AsRawFd;
 use tracing::{debug, info, warn};
 
 use crate::config::DriverConfig;
 use crate::convert::NegotiatedStreamSpec;
 use crate::protocol::{
-    AudioSettingMsg, CMSP_FLAG_RETRANSMIT, CMSP_FLAG_TRACK_SEQ, CmspFormat, FlushMsg,
-    FormatMapEntry, HelloMsg, ReceiverMessage, SimpleControlMsg, UdpPacketHeader,
-    build_udp_packet, encode_ndjson, parse_receiver_line,
+    AudioSettingMsg, CMSP_FLAG_RETRANSMIT, CmspFormat, FlushMsg, FormatMapEntry, HelloMsg,
+    ReceiverMessage, SimpleControlMsg, UdpPacketHeader, build_udp_packet, encode_ndjson,
+    parse_receiver_line,
 };
-
-#[derive(Debug, Default)]
-pub struct TelemetrySnapshot {
-    pub buffer_seconds: f64,
-    pub play_seq: u32,
-    pub head_seq: u32,
-    pub lost_count_total: u64,
-    pub retransmit_count: u64,
-    pub audio_started: bool,
-    pub last_report_at: Option<Instant>,
-}
 
 struct RetransmitEntry {
     seq: u32,
@@ -33,26 +24,64 @@ struct RetransmitEntry {
     packet: Vec<u8>,
 }
 
+/// Lock-free telemetry atomics read by Roon's `SCHED_FIFO` ALSA thread with zero mutex contention.
+struct TelemetryAtomics {
+    /// Estimated receiver buffer depth in nanoseconds (`-1` before first `report`).
+    est_buf_ns: AtomicI64,
+    audio_started: AtomicBool,
+    play_seq: AtomicU32,
+    lost_count_total: AtomicU64,
+    retransmit_count: AtomicU64,
+    retransmits_sent: AtomicU64,
+    /// Packed `(alsa_rate: u32) << 32 | (frames_per_pkt: u32)` for lock-free `head_seq - play_seq` duration math.
+    rate_and_frames: AtomicU64,
+}
+
+impl Default for TelemetryAtomics {
+    fn default() -> Self {
+        Self {
+            est_buf_ns: AtomicI64::new(-1),
+            audio_started: AtomicBool::new(false),
+            play_seq: AtomicU32::new(0),
+            lost_count_total: AtomicU64::new(0),
+            retransmit_count: AtomicU64::new(0),
+            retransmits_sent: AtomicU64::new(0),
+            rate_and_frames: AtomicU64::new(0),
+        }
+    }
+}
+
+impl TelemetryAtomics {
+    fn reset_epoch(&self) {
+        self.est_buf_ns.store(-1, Ordering::Relaxed);
+        self.audio_started.store(false, Ordering::Relaxed);
+        self.play_seq.store(0, Ordering::Relaxed);
+    }
+
+    fn set_stream_geometry(&self, alsa_rate: u32, frames_per_pkt: u32) {
+        let packed = ((alsa_rate as u64) << 32) | (frames_per_pkt as u64);
+        self.rate_and_frames.store(packed, Ordering::Relaxed);
+    }
+}
+
 struct SharedState {
-    telemetry: Mutex<TelemetrySnapshot>,
+    atomics: Arc<TelemetryAtomics>,
     retransmit_ring: Mutex<VecDeque<RetransmitEntry>>,
     retransmit_cap: usize,
     flush_acked_epoch: Mutex<Option<u8>>,
     flush_cv: Condvar,
     stopped: AtomicBool,
-    retransmits_sent: AtomicU64,
 }
 
 impl SharedState {
-    fn new(retransmit_cap: usize) -> Self {
+    fn new(retransmit_cap: usize, atomics: Arc<TelemetryAtomics>) -> Self {
         Self {
-            telemetry: Mutex::new(TelemetrySnapshot::default()),
+            atomics,
             retransmit_ring: Mutex::new(VecDeque::with_capacity(retransmit_cap.min(2048))),
             retransmit_cap,
             flush_acked_epoch: Mutex::new(None),
             flush_cv: Condvar::new(),
             stopped: AtomicBool::new(false),
-            retransmits_sent: AtomicU64::new(0),
         }
     }
 
@@ -94,10 +123,172 @@ fn generate_session_id() -> u32 {
     0x8000_0000 | ((nanos ^ pid.wrapping_mul(0x9E37_79B9) ^ c.wrapping_mul(0x85EB_CA6B)) & 0x7FFF_FFFF)
 }
 
+enum WorkerCmd {
+    Prepare {
+        spec: NegotiatedStreamSpec,
+        reply: SyncSender<Result<(), String>>,
+    },
+    Audio(Vec<u8>),
+    DrainTail {
+        reply: SyncSender<Result<(), String>>,
+    },
+    Pause(bool),
+    Flush {
+        reason: String,
+        reply: SyncSender<Result<(), String>>,
+    },
+    Stop {
+        keep_session: bool,
+    },
+    Disconnect {
+        reply: Option<SyncSender<()>>,
+    },
+}
+
+/// Public stream handle owned by an ALSA `ioplug` PCM instance.
+/// All socket I/O, packet framing, and TCP control handshakes execute on a dedicated background
+/// worker thread so Roon's `SCHED_FIFO` audio thread never blocks on syscalls or mutexes.
 pub struct CmspStreamHandle {
+    target: SocketAddr,
+    tx: Option<SyncSender<WorkerCmd>>,
+    worker: Option<JoinHandle<()>>,
+    atomics: Arc<TelemetryAtomics>,
+}
+
+impl CmspStreamHandle {
+    pub fn new(target: SocketAddr, dac_card_index: u8, cfg: DriverConfig) -> Self {
+        let atomics = Arc::new(TelemetryAtomics::default());
+        let atomics_bg = Arc::clone(&atomics);
+        let (tx, rx) = mpsc::sync_channel::<WorkerCmd>(512);
+        let worker = thread::Builder::new()
+            .name("cmsp-tx-worker".into())
+            .spawn(move || {
+                let mut inner = CmspWorker::new(target, dac_card_index, cfg, atomics_bg);
+                inner.run_loop(rx);
+            })
+            .expect("failed to spawn cmsp-tx-worker");
+
+        Self {
+            target,
+            tx: Some(tx),
+            worker: Some(worker),
+            atomics,
+        }
+    }
+
+    pub fn target(&self) -> SocketAddr {
+        self.target
+    }
+
+    /// Lock-free telemetry snapshot `(est_buf_seconds, audio_started, play_seq, retransmits_sent)`.
+    pub fn telemetry(&self) -> (f64, bool, u32, u64) {
+        let ns = self.atomics.est_buf_ns.load(Ordering::Relaxed);
+        let buf_s = if ns < 0 {
+            -1.0
+        } else {
+            (ns as f64) / 1_000_000_000.0
+        };
+        (
+            buf_s,
+            self.atomics.audio_started.load(Ordering::Relaxed),
+            self.atomics.play_seq.load(Ordering::Relaxed),
+            self.atomics.retransmits_sent.load(Ordering::Relaxed),
+        )
+    }
+
+    pub fn prepare(&mut self, spec: NegotiatedStreamSpec) -> Result<(), String> {
+        let Some(ref tx) = self.tx else {
+            return Err("CMSP worker already shut down".into());
+        };
+        let (rtx, rrx) = mpsc::sync_channel(1);
+        tx.send(WorkerCmd::Prepare { spec, reply: rtx })
+            .map_err(|_| "CMSP worker disconnected".to_string())?;
+        rrx.recv_timeout(Duration::from_secs(4))
+            .map_err(|_| "timeout waiting for CMSP session handshake".to_string())?
+    }
+
+    pub fn push_audio(&mut self, alsa_bytes: &[u8]) -> Result<(), String> {
+        if alsa_bytes.is_empty() {
+            return Ok(());
+        }
+        let Some(ref tx) = self.tx else {
+            return Err("CMSP worker already shut down".into());
+        };
+        tx.send(WorkerCmd::Audio(alsa_bytes.to_vec()))
+            .map_err(|_| "CMSP worker disconnected".to_string())
+    }
+
+    pub fn drain_tail(&mut self) -> Result<(), String> {
+        let Some(ref tx) = self.tx else {
+            return Ok(());
+        };
+        let (rtx, rrx) = mpsc::sync_channel(1);
+        if tx.send(WorkerCmd::DrainTail { reply: rtx }).is_ok() {
+            let _ = rrx.recv_timeout(Duration::from_millis(500));
+        }
+        Ok(())
+    }
+
+    pub fn pause(&mut self, paused: bool) -> Result<(), String> {
+        if let Some(ref tx) = self.tx {
+            let _ = tx.try_send(WorkerCmd::Pause(paused));
+        }
+        Ok(())
+    }
+
+    pub fn flush(&mut self, reason: &str) -> Result<(), String> {
+        let Some(ref tx) = self.tx else {
+            return Ok(());
+        };
+        let (rtx, rrx) = mpsc::sync_channel(1);
+        tx.send(WorkerCmd::Flush {
+            reason: reason.to_string(),
+            reply: rtx,
+        })
+        .map_err(|_| "CMSP worker disconnected".to_string())?;
+        rrx.recv_timeout(Duration::from_millis(800))
+            .map_err(|_| "timeout waiting for CMSP flush".to_string())?
+    }
+
+    /// Non-blocking fire-and-forget stop so `ioplug_stop` never stalls Roon's `SCHED_FIFO` thread.
+    pub fn stop(&mut self, keep_session: bool) {
+        if let Some(ref tx) = self.tx {
+            let _ = tx.try_send(WorkerCmd::Stop { keep_session });
+        }
+    }
+
+    pub fn disconnect(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            let (rtx, rrx) = mpsc::sync_channel(1);
+            if tx
+                .send(WorkerCmd::Disconnect { reply: Some(rtx) })
+                .is_ok()
+            {
+                let _ = rrx.recv_timeout(Duration::from_millis(800));
+            }
+        }
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+    }
+}
+
+impl Drop for CmspStreamHandle {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.try_send(WorkerCmd::Disconnect { reply: None });
+        }
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+    }
+}
+
+struct CmspWorker {
     target: SocketAddr,
     dac_card_index: u8,
     cfg: DriverConfig,
+    atomics: Arc<TelemetryAtomics>,
     session_id: u32,
     tcp_writer: Option<TcpStream>,
     udp_socket: Option<UdpSocket>,
@@ -108,78 +299,94 @@ pub struct CmspStreamHandle {
     current_format_id: u8,
     flush_epoch: u8,
     next_seq: u32,
-    track_parity: bool,
     session_start: Instant,
     pending_wire: Vec<u8>,
     payload_size: usize,
     paused: bool,
 }
 
-impl CmspStreamHandle {
-    pub fn new(target: SocketAddr, dac_card_index: u8, cfg: DriverConfig) -> Self {
+impl CmspWorker {
+    fn new(
+        target: SocketAddr,
+        dac_card_index: u8,
+        cfg: DriverConfig,
+        atomics: Arc<TelemetryAtomics>,
+    ) -> Self {
         let retransmit_cap = cfg.retransmit_window;
         let payload_size = cfg.payload_size;
+        let shared = Arc::new(SharedState::new(retransmit_cap, Arc::clone(&atomics)));
         Self {
             target,
             dac_card_index,
             cfg,
+            atomics,
             session_id: generate_session_id(),
             tcp_writer: None,
             udp_socket: None,
             reader_thread: None,
-            shared: Arc::new(SharedState::new(retransmit_cap)),
+            shared,
             format_map: Vec::new(),
             current_spec: None,
             current_format_id: 0,
             flush_epoch: 0,
             next_seq: 0,
-            track_parity: false,
             session_start: Instant::now(),
-            pending_wire: Vec::with_capacity(4096),
+            pending_wire: Vec::with_capacity(8192),
             payload_size,
             paused: false,
         }
     }
 
-    pub fn target(&self) -> SocketAddr {
-        self.target
-    }
-
-    pub fn telemetry(&self) -> (f64, bool, u32, u64) {
-        let t = self.shared.telemetry.lock().unwrap();
-        let est_buf_s = if let Some(spec) = self.current_spec
-            && spec.alsa_rate > 0
-            && spec.wire_frame_bytes > 0
-            && t.last_report_at.is_some()
-        {
-            let queued_pkts = t.head_seq.wrapping_sub(t.play_seq);
-            // Guard against huge wraparound before first playback packet advances
-            if queued_pkts < 100_000 {
-                let frames_per_pkt = (self.payload_size / spec.wire_frame_bytes) as f64;
-                let from_seq = (queued_pkts as f64 * frames_per_pkt) / (spec.alsa_rate as f64);
-                from_seq.max(t.buffer_seconds)
-            } else {
-                t.buffer_seconds
+    fn run_loop(&mut self, rx: Receiver<WorkerCmd>) {
+        while let Ok(cmd) = rx.recv() {
+            match cmd {
+                WorkerCmd::Prepare { spec, reply } => {
+                    let res = self.prepare(spec);
+                    let _ = reply.send(res);
+                }
+                WorkerCmd::Audio(bytes) => {
+                    if let Err(e) = self.push_audio(&bytes) {
+                        debug!(target = %self.target, error = %e, "CMSP worker push_audio error");
+                    }
+                }
+                WorkerCmd::DrainTail { reply } => {
+                    let res = self.drain_tail();
+                    let _ = reply.send(res);
+                }
+                WorkerCmd::Pause(p) => {
+                    let _ = self.pause(p);
+                }
+                WorkerCmd::Flush { reason, reply } => {
+                    let res = self.flush_internal(&reason);
+                    let _ = reply.send(res);
+                }
+                WorkerCmd::Stop { keep_session } => {
+                    if keep_session {
+                        let _ = self.flush_internal("stop");
+                    } else {
+                        self.disconnect();
+                    }
+                }
+                WorkerCmd::Disconnect { reply } => {
+                    self.disconnect();
+                    if let Some(r) = reply {
+                        let _ = r.send(());
+                    }
+                    break;
+                }
             }
-        } else {
-            -1.0
-        };
-        (
-            est_buf_s,
-            t.audio_started,
-            t.play_seq,
-            self.shared.retransmits_sent.load(Ordering::Relaxed),
-        )
+        }
+        self.disconnect();
     }
 
-    /// Connects TCP + UDP to `celmusper-transport`, completes `hello` -> `hello_ack` ->
-    /// `audio_setting` -> `audio_setting_ack`, and prepares for streaming `spec`.
-    pub fn prepare(&mut self, spec: NegotiatedStreamSpec) -> Result<(), String> {
+    fn prepare(&mut self, spec: NegotiatedStreamSpec) -> Result<(), String> {
         self.pending_wire.clear();
         self.payload_size = spec.aligned_payload_size(self.cfg.payload_size);
+        let frames_per_pkt = (self.payload_size / spec.wire_frame_bytes.max(1)) as u32;
+        self.atomics
+            .set_stream_geometry(spec.alsa_rate, frames_per_pkt);
 
-        // If already connected and the requested wire_format is in our negotiated format_map,
-        // flush cleanly into a new epoch instead of tearing down TCP.
+        // Reuse active TCP control session if format_id is already in format_map
         if self.tcp_writer.is_some()
             && !self.shared.stopped.load(Ordering::Relaxed)
             && let Some((fid, _)) = self
@@ -188,7 +395,7 @@ impl CmspStreamHandle {
                 .find(|(_, fmt)| *fmt == spec.wire_format)
                 .copied()
         {
-            if self.current_spec.is_some() {
+            if self.current_spec.is_some() && self.next_seq > 0 {
                 let _ = self.flush_internal("prepare");
             }
             self.current_spec = Some(spec);
@@ -199,11 +406,16 @@ impl CmspStreamHandle {
 
         // Fresh CMSP v2 session handshake
         self.disconnect();
-        self.shared = Arc::new(SharedState::new(self.cfg.retransmit_window));
+        self.atomics.reset_epoch();
+        self.atomics
+            .set_stream_geometry(spec.alsa_rate, frames_per_pkt);
+        self.shared = Arc::new(SharedState::new(
+            self.cfg.retransmit_window,
+            Arc::clone(&self.atomics),
+        ));
         self.session_id = generate_session_id();
         self.flush_epoch = 0;
         self.next_seq = 0;
-        self.track_parity = false;
         self.session_start = Instant::now();
         self.paused = false;
 
@@ -214,9 +426,7 @@ impl CmspStreamHandle {
         let _ = tcp.set_read_timeout(Some(timeout));
         let _ = tcp.set_write_timeout(Some(timeout));
 
-        // 1. Send hello (proto_version = 2)
-        let hello_bytes = encode_ndjson(&HelloMsg::new(self.session_id))?;
-        tcp.write_all(&hello_bytes)
+        tcp.write_all(&encode_ndjson(&HelloMsg::new(self.session_id))?)
             .map_err(|e| format!("send hello: {e}"))?;
 
         let mut reader = BufReader::new(
@@ -241,7 +451,6 @@ impl CmspStreamHandle {
             }
         };
 
-        // Pick matching DAC and construct format_map from its advertised altsets
         let dac = hello_ack
             .dacs
             .iter()
@@ -259,7 +468,6 @@ impl CmspStreamHandle {
             }
         }
         if !fmt_list.contains(&spec.wire_format) {
-            // Allow attempting if receiver didn't enumerate all formats (or reject cleanly via ack)
             fmt_list.push(spec.wire_format);
         }
         fmt_list.truncate(16);
@@ -278,7 +486,6 @@ impl CmspStreamHandle {
             .ok_or_else(|| format!("format {:?} missing from format_map", spec.wire_format))?
             as u8;
 
-        // 2. Send audio_setting
         let setting = AudioSettingMsg {
             msg_type: "audio_setting".into(),
             card_index: chosen_card_index,
@@ -321,15 +528,24 @@ impl CmspStreamHandle {
             }
         }
 
-        // 3. Bind UDP socket connected to target:port (same port as TCP)
         let udp = UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("UDP bind: {e}"))?;
+        // Enlarge kernel UDP send buffer to 2 MB so high-rate 768kHz / DSD512 streams never drop on TX
+        let sndbuf: libc::c_int = 2 * 1024 * 1024;
+        unsafe {
+            libc::setsockopt(
+                udp.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                &sndbuf as *const _ as *const libc::c_void,
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
         udp.connect(self.target)
             .map_err(|e| format!("UDP connect {}: {e}", self.target))?;
         let udp_for_reader = udp
             .try_clone()
             .map_err(|e| format!("UDP clone: {e}"))?;
 
-        // Switch TCP reader to shorter read timeout so background thread exits cleanly on stop
         let _ = reader
             .get_ref()
             .set_read_timeout(Some(Duration::from_millis(250)));
@@ -356,8 +572,7 @@ impl CmspStreamHandle {
         Ok(())
     }
 
-    /// Converts and transmits ALSA interleaved audio bytes as 28-byte-header CMSP v2 UDP packets.
-    pub fn push_audio(&mut self, alsa_bytes: &[u8]) -> Result<(), String> {
+    fn push_audio(&mut self, alsa_bytes: &[u8]) -> Result<(), String> {
         let spec = self
             .current_spec
             .ok_or_else(|| "push_audio called before prepare()".to_string())?;
@@ -373,18 +588,19 @@ impl CmspStreamHandle {
 
         let chunk_sz = self.payload_size;
         let mut consumed = 0usize;
+        let mut burst_sent = 0usize;
         while self.pending_wire.len().saturating_sub(consumed) >= chunk_sz {
+            // Smooth back-to-back microbursts (>4 full-MTU packets in a single period write)
+            // so embedded ARMv7 GMAC RX descriptor rings never overflow on 768kHz / DSD512 bursts.
+            if burst_sent > 0 && burst_sent.is_multiple_of(4) {
+                thread::sleep(Duration::from_micros(35));
+            }
             let payload = &self.pending_wire[consumed..consumed + chunk_sz];
             let send_ts_ns = self.session_start.elapsed().as_nanos() as u64;
-            let flags = if self.track_parity {
-                CMSP_FLAG_TRACK_SEQ
-            } else {
-                0
-            };
             let hdr = UdpPacketHeader {
                 version: 2,
                 format_id: self.current_format_id,
-                flags,
+                flags: 0,
                 flush_epoch: self.flush_epoch,
                 channels: spec.channels,
                 session_id: self.session_id,
@@ -396,9 +612,11 @@ impl CmspStreamHandle {
             };
             let pkt = build_udp_packet(&hdr, payload)?;
             udp.send(&pkt).map_err(|e| format!("UDP send: {e}"))?;
-            self.shared.record_packet(self.flush_epoch, self.next_seq, pkt);
+            self.shared
+                .record_packet(self.flush_epoch, self.next_seq, pkt);
             self.next_seq = self.next_seq.wrapping_add(1);
             consumed += chunk_sz;
+            burst_sent += 1;
         }
         if consumed > 0 {
             self.pending_wire.drain(..consumed);
@@ -406,9 +624,7 @@ impl CmspStreamHandle {
         Ok(())
     }
 
-    /// Flushes any partial trailing audio bytes (padded with format silence to frame alignment)
-    /// so short clips or track endings transmit cleanly.
-    pub fn drain_tail(&mut self) -> Result<(), String> {
+    fn drain_tail(&mut self) -> Result<(), String> {
         let Some(spec) = self.current_spec else {
             return Ok(());
         };
@@ -427,15 +643,10 @@ impl CmspStreamHandle {
                 .resize(self.pending_wire.len() + pad, spec.wire_format.silence_byte());
         }
         let send_ts_ns = self.session_start.elapsed().as_nanos() as u64;
-        let flags = if self.track_parity {
-            CMSP_FLAG_TRACK_SEQ
-        } else {
-            0
-        };
         let hdr = UdpPacketHeader {
             version: 2,
             format_id: self.current_format_id,
-            flags,
+            flags: 0,
             flush_epoch: self.flush_epoch,
             channels: spec.channels,
             session_id: self.session_id,
@@ -447,13 +658,14 @@ impl CmspStreamHandle {
         };
         let pkt = build_udp_packet(&hdr, &self.pending_wire)?;
         udp.send(&pkt).map_err(|e| format!("UDP drain send: {e}"))?;
-        self.shared.record_packet(self.flush_epoch, self.next_seq, pkt);
+        self.shared
+            .record_packet(self.flush_epoch, self.next_seq, pkt);
         self.next_seq = self.next_seq.wrapping_add(1);
         self.pending_wire.clear();
         Ok(())
     }
 
-    pub fn pause(&mut self, paused: bool) -> Result<(), String> {
+    fn pause(&mut self, paused: bool) -> Result<(), String> {
         if self.paused == paused {
             return Ok(());
         }
@@ -468,12 +680,11 @@ impl CmspStreamHandle {
         Ok(())
     }
 
-    pub fn flush(&mut self, reason: &str) -> Result<(), String> {
-        self.flush_internal(reason)
-    }
-
     fn flush_internal(&mut self, reason: &str) -> Result<(), String> {
         self.pending_wire.clear();
+        if self.shared.stopped.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         let Some(ref mut tcp) = self.tcp_writer else {
             return Ok(());
         };
@@ -487,43 +698,30 @@ impl CmspStreamHandle {
             new_flush_epoch: new_epoch,
             reason: reason.to_string(),
         };
-        tcp.write_all(&encode_ndjson(&msg)?)
-            .map_err(|e| format!("send flush: {e}"))?;
+        if let Err(e) = tcp.write_all(&encode_ndjson(&msg)?) {
+            debug!(target = %self.target, error = %e, "send flush failed (session closed)");
+            return Ok(());
+        }
 
         let guard = self.shared.flush_acked_epoch.lock().unwrap();
         let (guard, _) = self
             .shared
             .flush_cv
-            .wait_timeout_while(guard, Duration::from_millis(500), |ack| {
+            .wait_timeout_while(guard, Duration::from_millis(250), |ack| {
                 *ack != Some(new_epoch) && !self.shared.stopped.load(Ordering::Relaxed)
             })
             .unwrap();
-        if *guard != Some(new_epoch) {
-            warn!(target = %self.target, new_epoch, "flush_ack timed out");
+        if *guard != Some(new_epoch) && !self.shared.stopped.load(Ordering::Relaxed) {
+            debug!(target = %self.target, new_epoch, "flush_ack timed out");
         }
         self.flush_epoch = new_epoch;
         self.next_seq = 0;
-        self.track_parity = false;
         self.shared.clear_ring();
-        {
-            let mut t = self.shared.telemetry.lock().unwrap();
-            t.buffer_seconds = 0.0;
-            t.audio_started = false;
-            t.play_seq = 0;
-            t.head_seq = 0;
-        }
+        self.atomics.reset_epoch();
         Ok(())
     }
 
-    pub fn stop(&mut self, keep_session: bool) {
-        if keep_session {
-            let _ = self.flush_internal("stop");
-        } else {
-            self.disconnect();
-        }
-    }
-
-    pub fn disconnect(&mut self) {
+    fn disconnect(&mut self) {
         self.shared.stopped.store(true, Ordering::Relaxed);
         self.shared.flush_cv.notify_all();
         if let Some(tcp) = self.tcp_writer.take() {
@@ -536,12 +734,7 @@ impl CmspStreamHandle {
         self.current_spec = None;
         self.pending_wire.clear();
         self.shared.clear_ring();
-    }
-}
-
-impl Drop for CmspStreamHandle {
-    fn drop(&mut self) {
-        self.disconnect();
+        self.atomics.reset_epoch();
     }
 }
 
@@ -573,21 +766,42 @@ fn tcp_reader_loop(
                                 if let Some(pkt) = shared.lookup_retransmit(rep.epoch, seq)
                                     && udp.send(&pkt).is_ok()
                                 {
-                                    shared.retransmits_sent.fetch_add(1, Ordering::Relaxed);
+                                    shared
+                                        .atomics
+                                        .retransmits_sent
+                                        .fetch_add(1, Ordering::Relaxed);
                                 }
                             }
                         }
-                        let (prev_lost, prev_rtx) = {
-                            let mut t = shared.telemetry.lock().unwrap();
-                            let prev = (t.lost_count_total, t.retransmit_count);
-                            t.buffer_seconds = rep.buffer_seconds;
-                            t.head_seq = rep.head_seq;
-                            t.play_seq = rep.play_seq;
-                            t.lost_count_total = rep.lost_count_total;
-                            t.retransmit_count = rep.retransmit_count;
-                            t.last_report_at = Some(Instant::now());
-                            prev
+
+                        let prev_lost = shared
+                            .atomics
+                            .lost_count_total
+                            .swap(rep.lost_count_total, Ordering::Relaxed);
+                        let prev_rtx = shared
+                            .atomics
+                            .retransmit_count
+                            .swap(rep.retransmit_count, Ordering::Relaxed);
+                        shared
+                            .atomics
+                            .play_seq
+                            .store(rep.play_seq, Ordering::Relaxed);
+
+                        let packed = shared.atomics.rate_and_frames.load(Ordering::Relaxed);
+                        let alsa_rate = (packed >> 32) as u32;
+                        let frames_per_pkt = (packed & 0xFFFF_FFFF) as u32;
+                        let queued_pkts = rep.head_seq.wrapping_sub(rep.play_seq);
+                        let est_s = if alsa_rate > 0 && frames_per_pkt > 0 && queued_pkts < 100_000
+                        {
+                            let from_seq = (queued_pkts as f64 * frames_per_pkt as f64)
+                                / (alsa_rate as f64);
+                            from_seq.max(rep.buffer_seconds)
+                        } else {
+                            rep.buffer_seconds
                         };
+                        let est_ns = (est_s.max(0.0) * 1_000_000_000.0).round() as i64;
+                        shared.atomics.est_buf_ns.store(est_ns, Ordering::Relaxed);
+
                         if rep.lost_count_total > prev_lost || !rep.nack_ranges.is_empty() {
                             warn!(
                                 %target,
@@ -611,9 +825,11 @@ fn tcp_reader_loop(
                             rate = st.sample_rate,
                             "CMSP audio_started"
                         );
-                        let mut t = shared.telemetry.lock().unwrap();
-                        t.audio_started = true;
-                        t.play_seq = st.first_play_seq;
+                        shared.atomics.audio_started.store(true, Ordering::Relaxed);
+                        shared
+                            .atomics
+                            .play_seq
+                            .store(st.first_play_seq, Ordering::Relaxed);
                     }
                     Ok(ReceiverMessage::FlushAck(ack)) => {
                         let mut slot = shared.flush_acked_epoch.lock().unwrap();
