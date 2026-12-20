@@ -27,6 +27,18 @@ KNOWN_OSS_BINARIES = {
         "OAAT / Tune Bridge v0.2.9 (open-source, Apache-2.0, x86_64)",
         "https://github.com/Tune-Audio/oaat/releases/tag/v0.2.9 (compiled from source)",
     ),
+    "./usr/lib/alsa-lib/libasound_module_pcm_oaat.so": (
+        "OAAT Virtual ALSA Host Driver for Roon & ALSA (open-source, Apache-2.0, x86_64)",
+        "https://github.com/itsnein/oaat-alsa-driver (compiled from pinned Git commit)",
+    ),
+    "./usr/lib/alsa-lib/libasound_module_pcm_cmsp.so": (
+        "CMSP v2 Virtual ALSA Host Driver for Roon & ALSA (open-source, Apache-2.0, x86_64)",
+        "https://github.com/itsnein/gus-custom-firmware (cmsp-alsa-driver/, compiled from source)",
+    ),
+    "./celmusper/lib/libfix_stream0_dsd.so": (
+        "CelMusper 6.0.0 Native DSD Direct stream0 LD_PRELOAD shim (open-source, Apache-2.0, x86_64)",
+        "https://github.com/itsnein/gus-custom-firmware (s26/src/fix_stream0_dsd.c, compiled from source)",
+    ),
 }
 
 
@@ -195,7 +207,9 @@ def main() -> int:
         stock_idx = index_tar_xz(stock_rootfs)
         custom_idx = index_tar_xz(custom_rootfs)
         s_keys, c_keys = set(stock_idx), set(custom_idx)
-        added = sorted(c_keys - s_keys)
+        added = sorted(
+            k for k in (c_keys - s_keys) if custom_idx[k]["type"] != tarfile.DIRTYPE
+        )
         deleted = sorted(s_keys - c_keys)
         modified = sorted(
             k for k in (s_keys & c_keys)

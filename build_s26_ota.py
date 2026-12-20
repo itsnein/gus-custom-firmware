@@ -101,6 +101,19 @@ def make_tarinfo(name: str, data: bytes, mode: int = 0o644) -> tarfile.TarInfo:
     return ti
 
 
+def make_dirinfo(name: str, mode: int = 0o755) -> tarfile.TarInfo:
+    ti = tarfile.TarInfo(name=name)
+    ti.type = tarfile.DIRTYPE
+    ti.size = 0
+    ti.mode = mode
+    ti.uid = 0
+    ti.gid = 0
+    ti.uname = "root"
+    ti.gname = "root"
+    ti.mtime = int(time.time())
+    return ti
+
+
 def patch_index_html(raw: bytes, build_id: str) -> bytes:
     html = raw.decode("utf-8")
     if "custom-multiapp.js" not in html:
@@ -222,6 +235,49 @@ def patch_celmusper_start(raw: bytes) -> bytes:
     ).encode("utf-8")
 
 
+def patch_celmusper_init(raw: bytes) -> bytes:
+    """Preload libfix_stream0_dsd.so into celmusper so Native DSD Direct works on USB/I2S DACs."""
+    text = raw.decode("utf-8")
+    anchor = '        start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- $DAEMON_ARGS'
+    if anchor not in text:
+        raise RuntimeError("Could not locate start-stop-daemon line in /etc/init.d/celmusper")
+    inject = (
+        '        [ -f /celmusper/lib/libfix_stream0_dsd.so ] && '
+        'export LD_PRELOAD="/celmusper/lib/libfix_stream0_dsd.so${LD_PRELOAD:+:$LD_PRELOAD}"\n'
+        + anchor
+    )
+    return text.replace(anchor, inject, 1).encode("utf-8")
+
+
+def patch_roonserver_init(raw: bytes) -> bytes:
+    """Load CMSP v2 and OAAT virtual ALSA host drivers into Roon RAATServer via LD_PRELOAD."""
+    text = raw.decode("utf-8")
+    anchor = "export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
+    if anchor not in text:
+        raise RuntimeError("Could not locate DOTNET_SYSTEM_GLOBALIZATION_INVARIANT anchor in Roon init script")
+    inject = (
+        anchor
+        + "\n\n"
+        + "# Virtual ALSA host drivers for remote CMSP v2 and OAAT endpoints (RAATServer-only)\n"
+        + "if [ -f /musicapps/celmusper/etc/oaat_driver.toml ]; then\n"
+        + '    export OAAT_DRIVER_CONFIG="/musicapps/celmusper/etc/oaat_driver.toml"\n'
+        + "elif [ -f /celmusper/etc.default/oaat_driver.toml ]; then\n"
+        + '    export OAAT_DRIVER_CONFIG="/celmusper/etc.default/oaat_driver.toml"\n'
+        + "fi\n"
+        + "if [ -f /musicapps/celmusper/etc/cmsp_driver.toml ]; then\n"
+        + '    export CMSP_DRIVER_CONFIG="/musicapps/celmusper/etc/cmsp_driver.toml"\n'
+        + "elif [ -f /celmusper/etc.default/cmsp_driver.toml ]; then\n"
+        + '    export CMSP_DRIVER_CONFIG="/celmusper/etc.default/cmsp_driver.toml"\n'
+        + "fi\n"
+        + '_CUSTOM_RAAT_PRELOAD=""\n'
+        + '[ -f /usr/lib/alsa-lib/libasound_module_pcm_cmsp.so ] && _CUSTOM_RAAT_PRELOAD="/usr/lib/alsa-lib/libasound_module_pcm_cmsp.so"\n'
+        + '[ -f /usr/lib/alsa-lib/libasound_module_pcm_oaat.so ] && _CUSTOM_RAAT_PRELOAD="${_CUSTOM_RAAT_PRELOAD:+${_CUSTOM_RAAT_PRELOAD}:}/usr/lib/alsa-lib/libasound_module_pcm_oaat.so"\n'
+        + '[ -n "$_CUSTOM_RAAT_PRELOAD" ] && export LD_PRELOAD="${_CUSTOM_RAAT_PRELOAD}${LD_PRELOAD:+:$LD_PRELOAD}"\n'
+        + "unset _CUSTOM_RAAT_PRELOAD"
+    )
+    return text.replace(anchor, inject, 1).encode("utf-8")
+
+
 def patch_install_sh(raw: bytes, rootfs_build: str, ota_build: str) -> bytes:
     """Write rootfs_build to SERVER_BUILD_FILE before final Completed for 1-click official rollback."""
     if rootfs_build == ota_build:
@@ -286,6 +342,13 @@ def stream_repack_rootfs(
                     tout.addfile(member)
 
         for path_name, data, mode in additions:
+            # Ensure parent directories exist in the tar archive for new nested paths
+            parts = path_name.split("/")
+            for depth in range(2, len(parts)):
+                parent = "/".join(parts[:depth])
+                if parent not in seen:
+                    tout.addfile(make_dirinfo(parent, 0o755))
+                    seen.add(parent)
             if path_name not in seen:
                 tout.addfile(make_tarinfo(path_name, data, mode), io.BytesIO(data))
                 seen.add(path_name)
@@ -302,7 +365,7 @@ def stream_repack_rootfs(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build custom S26 6.0.0 OTA firmware from source")
-    parser.add_argument("--build", default="2277", help="OTA server build number (default: 2277)")
+    parser.add_argument("--build", default="2278", help="OTA server build number (default: 2278)")
     parser.add_argument(
         "--rootfs-build",
         default="2272",
@@ -316,7 +379,13 @@ def main() -> int:
 
     version_str = args.version or f"CelMusperOS@S 6.0.0-custom-public (build {args.build})"
     bins_dir = Path(args.bins_dir)
-    for req_bin in ("scream", "tune-bridge"):
+    for req_bin in (
+        "scream",
+        "tune-bridge",
+        "libasound_module_pcm_oaat.so",
+        "libasound_module_pcm_cmsp.so",
+        "libfix_stream0_dsd.so",
+    ):
         if not (bins_dir / req_bin).is_file():
             print(f"ERROR: Missing compiled binary {bins_dir / req_bin}. Run ./build_binaries.sh s26 first.", file=sys.stderr)
             return 1
@@ -350,10 +419,19 @@ def main() -> int:
         "./celmusper/sbin/utils/musicapps_all_start.sh": patch_musicapps_all_start,
         "./celmusper/sbin/home/staticnetwork_switch.sh": patch_staticnetwork_switch,
         "./celmusper/sbin/startup/celmusper_start.sh": patch_celmusper_start,
+        "./etc/init.d/celmusper": patch_celmusper_init,
+        "./etc/init.d/roonserver": patch_roonserver_init,
+        "./etc/init.d/roonserverram": patch_roonserver_init,
     }
     additions = [
         ("./celmusper/bin/scream", (bins_dir / "scream").read_bytes(), 0o755),
         ("./celmusper/bin/tune-bridge", (bins_dir / "tune-bridge").read_bytes(), 0o755),
+        ("./celmusper/lib/libfix_stream0_dsd.so", (bins_dir / "libfix_stream0_dsd.so").read_bytes(), 0o755),
+        ("./usr/lib/alsa-lib/libasound_module_pcm_oaat.so", (bins_dir / "libasound_module_pcm_oaat.so").read_bytes(), 0o755),
+        ("./usr/lib/alsa-lib/libasound_module_pcm_cmsp.so", (bins_dir / "libasound_module_pcm_cmsp.so").read_bytes(), 0o755),
+        ("./celmusper/etc.default/oaat_driver.toml", (OVERLAY_DIR / "celmusper/etc.default/oaat_driver.toml").read_bytes(), 0o644),
+        ("./celmusper/etc.default/cmsp_driver.toml", (OVERLAY_DIR / "celmusper/etc.default/cmsp_driver.toml").read_bytes(), 0o644),
+        ("./etc/alsa/conf.d/99-oaat-cmsp.conf", (OVERLAY_DIR / "etc/alsa/conf.d/99-oaat-cmsp.conf").read_bytes(), 0o644),
         ("./etc/init.d/scream", (OVERLAY_DIR / "etc/init.d/scream").read_bytes(), 0o755),
         ("./etc/init.d/oaat", (OVERLAY_DIR / "etc/init.d/oaat").read_bytes(), 0o755),
         ("./celmusper/sbin/home/multiapp_ctl.sh", (OVERLAY_DIR / "celmusper/sbin/home/multiapp_ctl.sh").read_bytes(), 0o755),
@@ -390,6 +468,8 @@ def main() -> int:
     (s26_dir / "musicapps_version").write_text("3\n", encoding="utf-8")
 
     features = [
+        "• Fixed CelMusper Player Native DSD Direct playback on USB / I2S DACs",
+        "• Built-in Roon Server virtual ALSA host drivers for remote OAAT and CMSP v2 endpoints (auto-discovery + auto-hide when offline)",
         "• Separate independent toggles for all 9 services (including Scream and OAAT)",
         "• Bundled open-source Scream (ALSA) and OAAT (Tune Bridge v0.2.9) with inline Web UI configuration",
         "• Enabled Qobuz Connect in CelCast Settings",

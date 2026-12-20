@@ -14,21 +14,26 @@ gus-custom-firmware/
 ├── build_binaries.sh         # Builds open-source endpoints from pinned Git commits in Docker
 ├── build_s26_ota.py          # Downloads stock S26 6.0.0 (SHA-512 verified) & applies patches
 ├── build_dac_ota.py          # Downloads stock DAC 5.1.0 (SHA-512 verified) & builds GDAC + DR70
+├── ota_server.py             # Baseline-guarded local OTA HTTP server (hides update on unsupported older FW)
 ├── verify_s26.py             # Byte-for-byte audit & HTML diff report vs stock S26 (build 2273)
 ├── verify_dac.py             # Byte-for-byte audit & HTML diff report vs stock DAC (build 2267)
 ├── docker/
-│   ├── Dockerfile.s26-bins   # Compiles Scream + OAAT Tune Bridge v0.2.9 (x86_64 Linux)
+│   ├── Dockerfile.s26-bins   # Compiles Scream + OAAT Tune Bridge + OAAT/CMSP ALSA drivers + DSD shim (x86_64)
 │   ├── Dockerfile.dac-bins   # Cross-compiles Scream + Squeezelite + OAAT Tune Bridge (armv7hf)
 │   └── Dockerfile.squashfs   # Debian Bookworm helper (python3 + squashfs-tools) for macOS/Windows
-├── s26/                      # S26 6.0.0 overlays, OTA docker-compose.yml, nginx.conf, README.md
-└── dac/                      # ARMv7 DAC 5.1.0 overlays, OTA docker-compose.yml, nginx.conf, README.md
+├── cmsp/                     # Reverse-engineered CMSP v2 protocol technical documentation
+├── cmsp-alsa-driver/         # Standalone pure-Rust CMSP v2 virtual ALSA host driver (Roon & Linux ALSA)
+├── s26/                      # S26 6.0.0 overlays, Native DSD C shim source, OTA docker-compose.yml, README.md
+└── dac/                      # ARMv7 DAC 5.1.0 overlays, OTA docker-compose.yml, README.md
 ```
 
 ---
 
 ## What's Included
 
-### S26 (`s26/`, based on official 6.0.0 build `2273` → custom `2277`)
+### S26 (`s26/`, based on official 6.0.0 build `2273` → custom `2278`)
+- **CelMusper Player Native DSD Direct fix** (`s26/src/fix_stream0_dsd.c` → `libfix_stream0_dsd.so`) — fixes DSD Direct (Native) playback on USB / I2S DACs where Linux prints `Format: SPECIAL DSD_U32_BE` in `/proc/asound/cardN/stream0`.
+- **Built-in Roon Server virtual ALSA drivers for OAAT & CMSP v2** — compiled from source (`itsnein/oaat-alsa-driver` from Git + in-repo `cmsp-alsa-driver/`), allowing Roon to stream bit-perfect PCM (up to 768 kHz) and Native DSD (up to DSD512) directly to remote OAAT and CMSP v2 (`celmusper-transport`) endpoints. Endpoints appear dynamically in Roon via mDNS when online and hide automatically when offline.
 - **Independent toggles for all 9 services** (including bundled **Scream** ALSA receiver and **OAAT / Tune Bridge v0.2.9**) with expandable inline `>` Web UI configuration drawers.
 - **Qobuz Connect** enabled in CelCast Settings.
 - **Live no-reboot Roon Server Disk ↔ RAM switching** (copies/frees `/celmusper/RoonServer` with tmpfs space checks and restarts Roon automatically).
@@ -47,6 +52,11 @@ Supports **R30** *(live-verified)*, **X30**, **R26II**, **X26III**, **DR70**, an
 - **Wired Ethernet MTU setting (`eth0`)** under System Settings → Network.
 - **Static/DHCP network switch fix**.
 - **1-Click Official Rollback** (inner rootfs build `2266 < 2267` for R30/X30/R26II/X26III/DR80, and `999 < 1000` for DR70).
+
+### Standalone Linux Host Drivers & Protocol Docs
+- **[CMSP v2 Protocol Specification](cmsp/README.md):** Unofficial reverse-engineered technical reference for CelAudio's CMSP v2 (`celmusper-transport`) protocol.
+- **[`cmsp-alsa-driver/`](cmsp-alsa-driver/README.md):** Standalone pure-Rust virtual ALSA host driver so **any** Linux Roon Server (Debian/Ubuntu/Arch/DietPi/RPi/NUC) — not just S26 — can stream bit-perfect PCM & Native DSD to CMSP v2 endpoints (e.g., R30).
+- **[`itsnein/oaat-alsa-driver`](https://github.com/itsnein/oaat-alsa-driver):** Standalone pure-Rust OAAT virtual ALSA host driver (automatically cloned and built from source during `./build.sh s26`).
 
 ---
 
@@ -68,10 +78,10 @@ cd gus-custom-firmware
 ./build.sh s26
 ```
 This automatically:
-1. Compiles `scream` and `tune-bridge` (`v0.2.9`) for `x86_64` Linux from pinned upstream Git commits inside Docker.
+1. Compiles `scream`, `tune-bridge` (`v0.2.9`), `libasound_module_pcm_oaat.so` (cloned from `itsnein/oaat-alsa-driver`), `libasound_module_pcm_cmsp.so` (from `cmsp-alsa-driver/`), and `libfix_stream0_dsd.so` (from `s26/src/fix_stream0_dsd.c`) for `x86_64` Linux inside Docker.
 2. Downloads official stock `6.0.0` (`build 2273`) and verifies its pinned SHA-512 checksums.
-3. Applies our text patches & overlays into `dist/s26-custom-build2277/firmware/S26/`.
-4. Generates a byte-for-byte audit report at `dist/s26-custom-build2277/diff_report.html`.
+3. Applies our text patches & overlays into `dist/s26-custom-build2278/firmware/S26/`.
+4. Generates a byte-for-byte audit report at `dist/s26-custom-build2278/diff_report.html`.
 
 ### Build for ARMv7 DACs (Example: R30 — also covers X30, R26II, X26III, DR70, DR80)
 ```bash
@@ -96,15 +106,16 @@ This automatically:
 
 ## Step 2: Update Your Device (Zero SSH, Works Behind Any Router)
 
-> **Prerequisites:** Your PC/Mac must be on the **same LAN subnet** as your device with Docker running, and ports `80` (HTTP) and `53` (DNS) available on the host.
-> - **S26:** device should already be on **5.1.1 or 6.0.0**.
-> - **R30 / X30 / R26II / X26III / DR70 / DR80:** device should already be on **5.0 or 5.1**.
+> **Prerequisites & Automatic Baseline Safeguard:** Your PC/Mac must be on the **same LAN subnet** as your device with Docker running, and ports `80` (HTTP) and `53` (DNS) available on the host.
+> - **S26:** must already be on **official `6.0.0 (build 2273)`** (or an existing `6.0.0-custom` build). Devices on `4.x` or `5.1.x` must update to official `6.0.0` from `www.celaudio.com` first.
+> - **R30 / X30 / R26II / X26III / DR70 / DR80:** must already be on **official `5.1.0` (`build 2267`, or `build 1000` on DR70)** (or an existing `5.1.0-custom` build). Devices on `4.x` or `5.0.x` must update to official `5.1.0` from `www.celaudio.com` first.
+> - `ota_server.py` queries the device's baseline firmware before offering an upgrade, automatically hiding the update option on older firmwares. If you have multiple identical devices on the same `/24` subnet, you can optionally pass `DEVICE_IP=<device_lan_ip>` alongside `OTA_HOST_IP`.
 
 ### Updating S26
 
 1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
    ```bash
-   cd dist/s26-custom-build2277
+   cd dist/s26-custom-build2278
    ```
    - **macOS / Linux:**
      ```bash
@@ -116,8 +127,8 @@ This automatically:
      ```
    Quick sanity check:
    ```bash
-   curl http://localhost/firmware/S26/build
-   # Expected output: 2277
+   curl "http://localhost/firmware/S26/build?selftest=1"
+   # Expected output: 2278
    ```
 
 2. **Point S26's temporary DNS to your PC/Mac:**
@@ -126,7 +137,7 @@ This automatically:
 
 3. **Run the upgrade in the S26 Web UI:**
    - Go to **System Upgrade → Check for Update**.
-   - Confirm it shows **`6.0.0-custom-public (build 2277)`** and review the release notes.
+   - Confirm it shows **`6.0.0-custom-public (build 2278)`** and review the release notes.
    - Click **Upgrade** → wait for **Upgrade Complete** → click **Reboot**.
 
 4. **Stop Docker:**
@@ -152,7 +163,7 @@ This automatically:
      ```
    Quick sanity check (works for `R30`, `X30`, `R26II`, `X26III`, `DR70`, `DR80`):
    ```bash
-   curl http://localhost/firmware/R30/build
+   curl "http://localhost/firmware/R30/build?selftest=1"
    # Expected output: 2268
    ```
 

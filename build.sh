@@ -17,7 +17,7 @@ set -euo pipefail
 #   5. Bundle rebuild scripts + source/ into the output folder (and optionally a .zip).
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
-S26_BUILD="2277"
+S26_BUILD="2278"
 DAC_BUILD="2268"
 
 if [ $# -lt 1 ]; then
@@ -64,13 +64,17 @@ bundle_sources() {
     rm -rf "${src_dir}"
     mkdir -p "${src_dir}/docker"
 
-    cp "${ROOT_DIR}/LICENSE" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${ROOT_DIR}/build.sh" "${ROOT_DIR}/build_binaries.sh" "${src_dir}/"
-    chmod +x "${src_dir}/build.sh" "${src_dir}/build_binaries.sh"
+    cp "${ROOT_DIR}/LICENSE" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${ROOT_DIR}/build.sh" "${ROOT_DIR}/build_binaries.sh" "${ROOT_DIR}/ota_server.py" "${src_dir}/"
+    chmod +x "${src_dir}/build.sh" "${src_dir}/build_binaries.sh" "${src_dir}/ota_server.py"
 
     if [ "${target}" = "s26" ]; then
         cp "${ROOT_DIR}/build_s26_ota.py" "${ROOT_DIR}/verify_s26.py" "${src_dir}/"
         cp "${ROOT_DIR}/docker/Dockerfile.s26-bins" "${src_dir}/docker/"
         cp -R "${ROOT_DIR}/s26" "${src_dir}/s26"
+        mkdir -p "${src_dir}/cmsp-alsa-driver"
+        cp "${ROOT_DIR}/cmsp-alsa-driver/Cargo.toml" "${ROOT_DIR}/cmsp-alsa-driver/Cargo.lock" "${ROOT_DIR}/cmsp-alsa-driver/README.md" "${src_dir}/cmsp-alsa-driver/"
+        cp -R "${ROOT_DIR}/cmsp-alsa-driver/src" "${src_dir}/cmsp-alsa-driver/src"
+        cp -R "${ROOT_DIR}/cmsp-alsa-driver/tests" "${src_dir}/cmsp-alsa-driver/tests"
     else
         cp "${ROOT_DIR}/build_dac_ota.py" "${ROOT_DIR}/verify_dac.py" "${src_dir}/"
         cp "${ROOT_DIR}/docker/Dockerfile.dac-bins" "${ROOT_DIR}/docker/Dockerfile.squashfs" "${src_dir}/docker/"
@@ -102,7 +106,7 @@ build_s26() {
         --bins-dir "${ROOT_DIR}/build/bins/s26" \
         --output "${out_dir}"
 
-    cp "${ROOT_DIR}/s26/README.md" "${ROOT_DIR}/s26/docker-compose.yml" "${ROOT_DIR}/s26/nginx.conf" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${out_dir}/"
+    cp "${ROOT_DIR}/s26/README.md" "${ROOT_DIR}/s26/docker-compose.yml" "${ROOT_DIR}/ota_server.py" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${out_dir}/"
 
     if [ "${DO_VERIFY}" -eq 1 ]; then
         python3 "${ROOT_DIR}/verify_s26.py" \
@@ -168,7 +172,7 @@ build_dac() {
         fi
     fi
 
-    cp "${ROOT_DIR}/dac/README.md" "${ROOT_DIR}/dac/docker-compose.yml" "${ROOT_DIR}/dac/nginx.conf" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${out_dir}/"
+    cp "${ROOT_DIR}/dac/README.md" "${ROOT_DIR}/dac/docker-compose.yml" "${ROOT_DIR}/ota_server.py" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${out_dir}/"
     bundle_sources dac "${out_dir}"
     [ "${MAKE_ZIP}" -eq 1 ] && package_zip "${out_dir}"
     echo "=== DAC release ready: ${out_dir} ==="

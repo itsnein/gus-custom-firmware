@@ -1,0 +1,25 @@
+[package]
+name = "cmsp-alsa-driver"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Pure-Rust virtual ALSA host driver for CelAudio CMSP v2 (celmusper-transport) endpoints with Roon Server support"
+
+[lib]
+name = "asound_module_pcm_cmsp"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libc = "0.2"
+mdns-sd = "0.19"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

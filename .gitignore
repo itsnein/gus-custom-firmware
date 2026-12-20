@@ -2,6 +2,10 @@
 /build/
 /cache/
 /dist/
+/cmsp-alsa-driver/target/
+/cmsp-alsa-driver/target_linux/
+/cmsp-alsa-driver/dist/
+*.so
 *.zip
 *.tar.gz
 *.tar.xz

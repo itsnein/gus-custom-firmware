@@ -34,3 +34,19 @@ During the build (`./build.sh` / `./build_binaries.sh`), the following independe
 - **License:** GNU General Public License v3.0 or later (**GPL-3.0-or-later**)
 - **License Text:** https://github.com/ralph-irving/squeezelite/blob/master/LICENSE.txt
 - **GPL-3.0 Corresponding Source Notice:** The exact build recipe (`docker/Dockerfile.dac-bins`) and pinned commit hash (`b02a9ac77794c9914fa2b70caa98010e9f23cc2d`) needed to reproduce the `squeezelite` binary from unmodified upstream source are published in `https://github.com/itsnein/gus-custom-firmware` and bundled in the `source/` directory of every generated firmware archive.
+
+---
+
+## 4. OAAT Virtual ALSA Host Driver (S26 target)
+- **Upstream Repository:** https://github.com/itsnein/oaat-alsa-driver
+- **Pinned Commit:** `540c1eef2eb213c979c9731c0b57678c4ea0de9e`
+- **Build Target:** `libasound_module_pcm_oaat.so` (`x86_64` Linux)
+- **License:** **Apache License, Version 2.0**
+- **License Text:** https://github.com/itsnein/oaat-alsa-driver/blob/main/LICENSE
+
+---
+
+## 5. In-Repository S26 Open-Source Components (Apache-2.0)
+Compiled directly from source inside this repository during `./build.sh s26`:
+- **CMSP v2 Virtual ALSA Host Driver (`cmsp-alsa-driver/` → `libasound_module_pcm_cmsp.so`):** Pure-Rust virtual ALSA host driver for Roon (`RAATServer`) and ALSA clients targeting remote CMSP v2 (`celmusper-transport`) endpoints.
+- **CelMusper 6.0.0 Native DSD Direct Shim (`s26/src/fix_stream0_dsd.c` → `libfix_stream0_dsd.so`):** Minimal C `LD_PRELOAD` shim stripping `"SPECIAL "` after `"Format: "` on read-only `/proc/asound/card<N>/stream0` opens so CelMusper Player Native DSD Direct works on USB / I2S DACs.

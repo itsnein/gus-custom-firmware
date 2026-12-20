@@ -1,12 +1,16 @@
 services:
   ota-server:
-    image: nginx:alpine
+    image: python:3.12-alpine
     container_name: s26-custom-ota
     ports:
       - "80:80"
+    environment:
+      - OTA_HOST_IP=${OTA_HOST_IP:?Set OTA_HOST_IP to your PC/Mac LAN IP}
+      - DEVICE_IP=${DEVICE_IP:-}
     volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./firmware:/usr/share/nginx/html/firmware:ro
+      - ./ota_server.py:/ota_server.py:ro
+      - ./firmware:/srv/firmware:ro
+    command: ["python3", "/ota_server.py", "/srv/firmware", "80"]
     restart: unless-stopped
 
   ota-dns:

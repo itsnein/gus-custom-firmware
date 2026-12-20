@@ -1,0 +1,9 @@
+.git
+build/
+cache/
+dist/
+**/target/
+**/target_linux/
+__pycache__/
+*.pyc
+.DS_Store

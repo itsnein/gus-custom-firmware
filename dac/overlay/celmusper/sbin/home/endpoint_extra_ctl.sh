@@ -93,7 +93,7 @@ read_scream_conf() {
 read_oaat_conf() {
     oa_name="$(default_device_name)"
     oa_device=""
-    oa_dsd="0"
+    oa_dsd="1"
     oa_port="9740"
     if [ -f "$OAAT_CONF" ]; then
         while IFS='=' read -r k v; do
