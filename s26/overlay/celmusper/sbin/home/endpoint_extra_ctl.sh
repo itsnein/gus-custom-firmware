@@ -6,7 +6,7 @@
 # Stdin JSON:
 #   {"op":"get_config"}
 #   {"op":"save_scream","device":"hw:0,0","mode":"multicast","group":"239.255.77.77","port":"4010","latency":"50","iface":"eno1"}
-#   {"op":"save_oaat","name":"Gustard S26","audio_device":"sysdefault:CARD=Output","dsd":"0","port":"9740"}
+#   {"op":"save_oaat","name":"Gustard S26","audio_device":"hw:CARD=Output,DEV=0","dsd":"0","port":"9740"}
 #   {"op":"get_roon_drivers"}
 #   {"op":"save_roon_drivers","oaat_driver":"1|0","cmsp_driver":"1|0"}
 
@@ -197,6 +197,11 @@ build_oaat_devices_json() {
                 trimmed=$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
                 [ -z "$trimmed" ] && continue
                 card_id=$(echo "$trimmed" | sed -n 's/.*CARD=\([^,:]*\).*/\1/p')
+                case "$trimmed" in
+                    sysdefault:CARD=*)
+                        [ -n "$card_id" ] && trimmed="hw:CARD=${card_id},DEV=0"
+                        ;;
+                esac
                 label="$trimmed"
                 if [ -n "$card_id" ]; then
                     card_num=$(grep -E "^[ ]*[0-9]+ \[${card_id}[ ]*\]" /proc/asound/cards 2>/dev/null | awk '{print $1}' | head -1)
@@ -296,6 +301,12 @@ EOF
         read_oaat_conf
         n_name=$(sanitize_val "$(get_json_value "$JSON_INPUT" "name")")
         n_device=$(sanitize_val "$(get_json_value "$JSON_INPUT" "audio_device")")
+        case "$n_device" in
+            sysdefault:CARD=*)
+                _c="${n_device#sysdefault:CARD=}"; _c="${_c%%,*}"
+                [ -n "$_c" ] && n_device="hw:CARD=${_c},DEV=0"
+                ;;
+        esac
         n_dsd=$(sanitize_val "$(get_json_value "$JSON_INPUT" "dsd")")
         n_port=$(sanitize_val "$(get_json_value "$JSON_INPUT" "port")")
 
