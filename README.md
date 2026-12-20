@@ -25,7 +25,7 @@ gus-custom-firmware/
 ├── verify_dac.py             # Byte-for-byte audit & HTML diff report vs stock DAC (build 2267)
 ├── docker/
 │   ├── Dockerfile.s26-bins   # Compiles Scream + OAAT Tune Bridge + OAAT/CMSP ALSA drivers + DSD shim (x86_64)
-│   ├── Dockerfile.dac-bins   # Cross-compiles Scream + Squeezelite + OAAT Tune Bridge (armv7hf)
+│   ├── Dockerfile.dac-bins   # Cross-compiles Scream + Squeezelite + OAAT Tune Bridge + RAAT memory-fix shim (armv7hf)
 │   └── Dockerfile.squashfs   # Debian Bookworm helper (python3 + squashfs-tools) for macOS/Windows
 ├── cmsp/                     # Reverse-engineered CMSP v2 protocol technical documentation
 ├── cmsp-alsa-driver/         # Standalone pure-Rust CMSP v2 virtual ALSA host driver (Roon & Linux ALSA)
@@ -49,11 +49,11 @@ gus-custom-firmware/
 - **Static/DHCP network switch fix** (no longer starts stopped services on IP change).
 - **1-Click Official Rollback** (inner rootfs build `2272 < 2273`).
 
-### ARMv7 DAC Bridges (`dac/`, based on official 5.1.0 build `2267` → custom `2269`)
+### ARMv7 DAC Bridges (`dac/`, based on official 5.1.0 build `2267` → custom `2270`)
 Supports **R30** *(live-verified)*, **X30**, **R26II**, **X26III**, **DR70**, and **DR80** (all 6 share byte-for-byte identical official 5.1.0 rootfs):
 - **Independent toggles for all 7 receivers** including bundled **Scream**, **OAAT (`tune-bridge` v0.2.9)**, and **Squeezelite** (LMS / Lyrion / Daphile, ALSA + DSD + static FLAC/Vorbis/MAD codecs) with inline Web UI settings.
 - **CelMusper Transport (CMT) as a normal independent toggle** — no longer stops other receivers or hijacks the Web UI into a full-screen takeover.
-- **Roon Bridge 2.x (.NET) fix** (`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` in `/etc/init.d/roonbridge`) + installed Roon Bridge version badge on the home screen.
+- **Roon Bridge 2.x (.NET 8 + RAAT) startup & low-RAM freeze fix** (`dac/src/raat_memfix.c` → `libraat_memfix.so` + `.NET 8` / `glibc` memory caps in `/etc/init.d/roonbridge` — fixes `libraatmanager.so`'s untracked Lua C packet-buffer growth that otherwise exhausts 256 MB RAM after ~8–10 minutes of streaming) + installed Roon Bridge version badge on the home screen.
 - **CelCast Streaming Volume Mode UI** (defaults to `Fixed` for bit-perfect PCM & Native DSD).
 - **Wired Ethernet MTU setting (`eth0`)** under System Settings → Network.
 - **Static/DHCP network switch fix**.
@@ -94,10 +94,10 @@ This automatically:
 ./build.sh dac
 ```
 This automatically:
-1. Cross-compiles `scream`, `squeezelite`, and `tune-bridge` (`v0.2.9`) for `armv7hf` Linux from pinned upstream Git commits inside Docker.
+1. Cross-compiles `scream`, `squeezelite`, `tune-bridge` (`v0.2.9`), and `libraat_memfix.so` (from `dac/src/raat_memfix.c`) for `armv7hf` Linux inside Docker.
 2. Downloads official stock `5.1.0` (`build 2267`) and verifies its pinned SHA-512 checksums.
-3. Builds both `firmware/GDAC` (R30 / X30 / R26II / X26III / DR80, inner build `2266`) and `firmware/DR70` (inner build `999`) inside a clean Linux SquashFS container into `dist/dac-custom-build2269/`.
-4. Generates a byte-for-byte audit report at `dist/dac-custom-build2269/diff_report.html`.
+3. Builds both `firmware/GDAC` (R30 / X30 / R26II / X26III / DR80, inner build `2266`) and `firmware/DR70` (inner build `999`) inside a clean Linux SquashFS container into `dist/dac-custom-build2270/`.
+4. Generates a byte-for-byte audit report at `dist/dac-custom-build2270/diff_report.html`.
 
 ### Build Both & Optional Flags
 ```bash
@@ -157,7 +157,7 @@ This automatically:
 
 1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
    ```bash
-   cd dist/dac-custom-build2269
+   cd dist/dac-custom-build2270
    ```
    - **macOS / Linux:**
      ```bash
@@ -170,7 +170,7 @@ This automatically:
    Quick sanity check (works for `R30`, `X30`, `R26II`, `X26III`, `DR70`, `DR80`):
    ```bash
    curl "http://localhost/firmware/R30/build?selftest=1"
-   # Expected output: 2269
+   # Expected output: 2270
    ```
 
 2. **Point R30's temporary DNS to your PC/Mac:**
@@ -179,7 +179,7 @@ This automatically:
 
 3. **Run the upgrade in the R30 Web UI:**
    - Go to **System Settings → System → System Upgrade → Check for Update**.
-   - Confirm it shows **`5.1.0-custom-public (build 2269)`**.
+   - Confirm it shows **`5.1.0-custom-public (build 2270)`**.
    - Click **Upgrade** → wait for **Completed** → click **Reboot**.
 
 4. **Stop Docker:**

@@ -33,6 +33,10 @@ KNOWN_OSS_BINARIES = {
         "Squeezelite (open-source, GPL-3.0-or-later, armv7hf)",
         "https://github.com/ralph-irving/squeezelite (ALSA + DSD + static FLAC/Vorbis/MAD codecs)",
     ),
+    "./celmusper/lib/libraat_memfix.so": (
+        "RAATServer Lua C-buffer GC memory fix shim (open-source, Apache-2.0, armv7hf)",
+        "dac/src/raat_memfix.c (compiled in-repo during build_binaries.sh dac)",
+    ),
 }
 
 

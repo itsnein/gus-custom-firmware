@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
-# Cross-compiles armv7hf Linux open-source audio endpoint binaries for GDAC/DR70 (Debian Bookworm glibc 2.36)
-#   - scream       (duncanthrax/scream, MS-PL)
-#   - squeezelite  (ralph-irving/squeezelite, GPL-3.0-or-later, ALSA + DSD + static FLAC/Vorbis/MAD codecs)
-#   - tune-bridge  (Tune-Audio/oaat v0.2.9, Apache-2.0)
+# Cross-compiles armv7hf Linux open-source audio endpoint binaries and Roon Bridge memory-fix shim for GDAC/DR70 (Debian Bookworm glibc 2.36)
+#   - scream            (duncanthrax/scream, MS-PL)
+#   - squeezelite       (ralph-irving/squeezelite, GPL-3.0-or-later, ALSA + DSD + static FLAC/Vorbis/MAD codecs)
+#   - tune-bridge       (Tune-Audio/oaat v0.2.9, Apache-2.0)
+#   - libraat_memfix.so (in-repo dac/src/raat_memfix.c, Apache-2.0)
 
 FROM rust:bookworm AS builder
 
@@ -71,7 +72,15 @@ RUN git clone --depth 1 --branch "${OAAT_TAG}" https://github.com/Tune-Audio/oaa
     && arm-linux-gnueabihf-strip target/armv7-unknown-linux-gnueabihf/release/tune-bridge \
     && install -Dm755 target/armv7-unknown-linux-gnueabihf/release/tune-bridge /out/tune-bridge
 
+# 4. Cross-compile Roon Bridge 2.x RAATServer Lua C-buffer GC memory fix shim (armv7hf)
+COPY dac/src/raat_memfix.c /src/raat_memfix.c
+RUN arm-linux-gnueabihf-gcc -O2 -Wall -Wextra -shared -fPIC \
+         -o /out/libraat_memfix.so /src/raat_memfix.c -ldl -lpthread \
+    && arm-linux-gnueabihf-strip --strip-unneeded /out/libraat_memfix.so \
+    && chmod 755 /out/libraat_memfix.so
+
 FROM scratch AS export
 COPY --from=builder /out/scream /scream
 COPY --from=builder /out/squeezelite /squeezelite
 COPY --from=builder /out/tune-bridge /tune-bridge
+COPY --from=builder /out/libraat_memfix.so /libraat_memfix.so

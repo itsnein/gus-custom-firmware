@@ -198,11 +198,42 @@ def patch_staticnetwork_switch(path: Path) -> None:
 
 def patch_roonbridge_init(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
-    if "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT" not in text:
+    if "DOTNET_GCHeapHardLimit" not in text:
         anchor = 'export ROON_ID_DIR="/musicapps/RoonData"'
         if anchor not in text:
-            raise RuntimeError("Could not locate ROON_ID_DIR anchor in /etc/init.d/roonbridge")
-        text = text.replace(anchor, anchor + "\nexport DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1", 1)
+            raise RuntimeError(f"Could not locate ROON_ID_DIR anchor in {path}")
+        env_block = (
+            anchor
+            + "\nexport DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
+            + "\n# Cap .NET 8 & glibc heap footprint for 256MB ARMv7 DAC boards (231MB usable RAM, 0 swap):"
+            + "\nexport DOTNET_EnableWriteXorExecute=0"
+            + "\nexport DOTNET_gcServer=0"
+            + "\nexport DOTNET_GCHeapCount=1"
+            + "\nexport DOTNET_GCConserveMemory=9"
+            + "\nexport DOTNET_GCHeapHardLimit=2000000"
+            + "\nexport DOTNET_TieredPGO=0"
+            + "\nexport MALLOC_ARENA_MAX=1"
+            + "\nexport MALLOC_MMAP_THRESHOLD_=65536"
+            + "\nexport MALLOC_TRIM_THRESHOLD_=65536"
+        )
+        if "export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" in text:
+            text = text.replace(anchor + "\nexport DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1", env_block, 1)
+        else:
+            text = text.replace(anchor, env_block, 1)
+
+    launch_target = '    nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS >>"$LOGFILE" 2>&1 &'
+    if "libraat_memfix.so" not in text:
+        if launch_target not in text:
+            raise RuntimeError(f"Could not locate DAEMON_EXECUTABLE launch line in {path}")
+        launch_replacement = (
+            '    if [ -f "/celmusper/lib/libraat_memfix.so" ]; then\n'
+            '        LD_PRELOAD="/celmusper/lib/libraat_memfix.so" nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS >>"$LOGFILE" 2>&1 &\n'
+            "    else\n"
+            '        nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS >>"$LOGFILE" 2>&1 &\n'
+            "    fi"
+        )
+        text = text.replace(launch_target, launch_replacement, 1)
+
     path.write_text(text, encoding="utf-8")
 
 
@@ -295,10 +326,14 @@ def build_variant(
         patch_celcast_switch(work / "celmusper/sbin/home/celcast_switch.sh")
         patch_staticnetwork_switch(work / "celmusper/sbin/home/staticnetwork_switch.sh")
         patch_roonbridge_init(work / "etc/init.d/roonbridge")
+        default_rb_init = work / "celmusper/etc.default/init.d/roonbridge"
+        if default_rb_init.is_file() and not default_rb_init.is_symlink():
+            patch_roonbridge_init(default_rb_init)
         patch_musicapps_all_start(work / "celmusper/sbin/utils/musicapps_all_start.sh")
 
         for bin_name in ("scream", "tune-bridge", "squeezelite"):
             copy_with_mode(bins_dir / bin_name, work / "celmusper/bin" / bin_name, 0o755)
+        copy_with_mode(bins_dir / "libraat_memfix.so", work / "celmusper/lib/libraat_memfix.so", 0o755)
 
         overlay_files = [
             ("etc/init.d/scream", 0o755),
@@ -361,7 +396,7 @@ def build_variant(
     features = [
         "• Added Scream, OAAT (Tune Bridge: 32-bit / 768 kHz PCM + Native DSD), and Squeezelite endpoints with Web UI settings",
         "• CelMusper Transport now works as a normal independent toggle without forced page redirect",
-        "• Fixed Roon Bridge 2.x startup after update (shows installed version on home screen)",
+        "• Fixed Roon Bridge 2.x startup and eliminated RAATServer memory exhaustion / freeze during playback (libraat_memfix.so + .NET 8 low-RAM cap)",
         "• Added CelCast Streaming Volume Mode setting (default: Fixed / Bit-Perfect + DSD)",
         "• Added Wired Ethernet MTU setting under System Settings -> Network",
         "• Fixed Static/DHCP switch starting stopped services",
@@ -374,7 +409,7 @@ def build_variant(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build custom ARMv7 DAC 5.1.0 OTA firmware from source")
-    parser.add_argument("--build", default="2269", help="OTA server build number (default: 2269)")
+    parser.add_argument("--build", default="2270", help="OTA server build number (default: 2270)")
     parser.add_argument("--variant", choices=["both", "gdac", "dr70"], default="both", help="Which OTA variants to build (default: both)")
     parser.add_argument("--version", default="", help="Display version string")
     parser.add_argument("--stock-dir", default=str(DEFAULT_STOCK_DIR), help="Stock OTA cache directory")
@@ -389,7 +424,7 @@ def main() -> int:
         return 1
 
     bins_dir = Path(args.bins_dir)
-    for req_bin in ("scream", "tune-bridge", "squeezelite"):
+    for req_bin in ("scream", "tune-bridge", "squeezelite", "libraat_memfix.so"):
         if not (bins_dir / req_bin).is_file():
             print(f"ERROR: Missing compiled binary {bins_dir / req_bin}. Run ./build_binaries.sh dac first.", file=sys.stderr)
             return 1
