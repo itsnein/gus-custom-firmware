@@ -821,10 +821,11 @@ unsafe extern "C" fn ioplug_delay(
             return -libc::EIO;
         }
         let played = ctx.current_played_frames(monotonic_ns());
+        // Report only the local ALSA ring buffer occupancy (0..buffer_size), matching standard
+        // ALSA `hw:` card semantics so Roon RAATServer does not inflate `min_offset` and clip
+        // ~290 ms of initial audio when resuming from Pause.
         let local_queued = ctx.written_frames.saturating_sub(played);
-        // Keep snd_pcm_delay smooth (no 50 ms TCP report stair-steps that confuse RAAT clock sync)
-        let remote_frames = (ctx.target_buf_s * (*io).rate as f64) as u64;
-        *delayp = (local_queued + remote_frames) as snd_pcm_sframes_t;
+        *delayp = local_queued as snd_pcm_sframes_t;
         0
     })
     .unwrap_or(0)
