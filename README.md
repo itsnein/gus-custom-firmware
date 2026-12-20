@@ -37,7 +37,7 @@ gus-custom-firmware/
 
 ## What's Included
 
-### S26 (`s26/`, based on official 6.0.0 build `2273` → custom `2278`)
+### S26 (`s26/`, based on official 6.0.0 build `2273` → custom `2279`)
 - **CelMusper Player Native DSD Direct fix** (`s26/src/fix_stream0_dsd.c` → `libfix_stream0_dsd.so`) — fixes DSD Direct (Native) playback on USB / I2S DACs where Linux prints `Format: SPECIAL DSD_U32_BE` in `/proc/asound/cardN/stream0`.
 - **Built-in Roon Server virtual ALSA drivers for OAAT & CMSP v2** — compiled from source (`itsnein/oaat-alsa-driver` from Git + in-repo `cmsp-alsa-driver/`), allowing Roon to stream bit-perfect PCM (up to 768 kHz) and Native DSD (up to DSD512) directly to remote OAAT and CMSP v2 (`celmusper-transport`) endpoints. Endpoints appear dynamically in Roon via mDNS when online and hide automatically when offline.
 - **Independent toggles for all 9 services** (including bundled **Scream** ALSA receiver and **OAAT / Tune Bridge v0.2.9**) with expandable inline `>` Web UI configuration drawers.
@@ -86,8 +86,8 @@ cd gus-custom-firmware
 This automatically:
 1. Compiles `scream`, `tune-bridge` (`v0.2.9`), `libasound_module_pcm_oaat.so` (cloned from `itsnein/oaat-alsa-driver`), `libasound_module_pcm_cmsp.so` (from `cmsp-alsa-driver/`), and `libfix_stream0_dsd.so` (from `s26/src/fix_stream0_dsd.c`) for `x86_64` Linux inside Docker.
 2. Downloads official stock `6.0.0` (`build 2273`) and verifies its pinned SHA-512 checksums.
-3. Applies our text patches & overlays into `dist/s26-custom-build2278/firmware/S26/`.
-4. Generates a byte-for-byte audit report at `dist/s26-custom-build2278/diff_report.html`.
+3. Applies our text patches & overlays into `dist/s26-custom-build2279/firmware/S26/`.
+4. Generates a byte-for-byte audit report at `dist/s26-custom-build2279/diff_report.html`.
 
 ### Build for ARMv7 DACs (Example: R30 — also covers X30, R26II, X26III, DR70, DR80)
 ```bash
@@ -121,7 +121,7 @@ This automatically:
 
 1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
    ```bash
-   cd dist/s26-custom-build2278
+   cd dist/s26-custom-build2279
    ```
    - **macOS / Linux:**
      ```bash
@@ -134,7 +134,7 @@ This automatically:
    Quick sanity check:
    ```bash
    curl "http://localhost/firmware/S26/build?selftest=1"
-   # Expected output: 2278
+   # Expected output: 2279
    ```
 
 2. **Point S26's temporary DNS to your PC/Mac:**
@@ -143,7 +143,7 @@ This automatically:
 
 3. **Run the upgrade in the S26 Web UI:**
    - Go to **System Upgrade → Check for Update**.
-   - Confirm it shows **`6.0.0-custom-public (build 2278)`** and review the release notes.
+   - Confirm it shows **`6.0.0-custom-public (build 2279)`** and review the release notes.
    - Click **Upgrade** → wait for **Upgrade Complete** → click **Reboot**.
 
 4. **Stop Docker:**

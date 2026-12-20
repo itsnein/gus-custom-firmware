@@ -365,7 +365,7 @@ def stream_repack_rootfs(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build custom S26 6.0.0 OTA firmware from source")
-    parser.add_argument("--build", default="2278", help="OTA server build number (default: 2278)")
+    parser.add_argument("--build", default="2279", help="OTA server build number (default: 2279)")
     parser.add_argument(
         "--rootfs-build",
         default="2272",

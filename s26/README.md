@@ -65,7 +65,7 @@ Find your PC/Mac's LAN IP address (for example `192.168.1.50`), open a terminal 
 Quick check (optional):
 ```bash
 curl "http://localhost/firmware/S26/build?selftest=1"
-# Expected output: 2278
+# Expected output: 2279
 ```
 
 ### 2. Point Your S26's Temporary DNS to Your PC/Mac
@@ -76,7 +76,7 @@ curl "http://localhost/firmware/S26/build?selftest=1"
 ### 3. Run System Upgrade
 
 1. Open S26 Web UI → **System Upgrade → Check for Update**.
-2. Confirm it shows **`6.0.0-custom-public (build 2278)`**.
+2. Confirm it shows **`6.0.0-custom-public (build 2279)`**.
 3. Click **Upgrade** → wait for **Upgrade Complete** → click **Reboot**.
 
 ### 4. Stop Docker
