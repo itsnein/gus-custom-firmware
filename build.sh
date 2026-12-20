@@ -18,7 +18,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 S26_BUILD="2278"
-DAC_BUILD="2268"
+DAC_BUILD="2269"
 
 if [ $# -lt 1 ]; then
     echo "Usage: $0 <s26|dac|all> [--zip] [--no-verify] [--skip-bins] [--stock-dir PATH]" >&2

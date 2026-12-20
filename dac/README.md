@@ -15,7 +15,7 @@ A transparent, community-developed patch of official **5.1.0 (`build 2267`)** fo
 1. **Independent Toggles for All 7 Music Receivers** — CelCast, Roon Bridge, HQPlayer NAA, CelMusper Transport, **Scream**, **OAAT (Tune Bridge)**, and **Squeezelite**.
 2. **Bundled Open-Source Audio Endpoints (`armv7hf`)** with expandable inline `>` Web UI configuration drawers:
    - **Scream** (ALSA receiver, default `plughw:0,0`)
-   - **OAAT (`tune-bridge` v0.2.9)** (PCM / native DSD over LAN)
+   - **OAAT (`tune-bridge` v0.2.9)** (32-bit / 768 kHz PCM + Native DSD enabled by default over LAN)
    - **Squeezelite** (LMS / Lyrion / Daphile, ALSA + DSD/DoP + static FLAC/Vorbis/MAD codecs)
 3. **CelMusper Transport (CMT) as a Normal Independent Toggle** — no longer stops other receivers or redirects the Web UI into a full-screen takeover.
 4. **Roon Bridge 2.x (.NET) Fix** — exports `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` in `/etc/init.d/roonbridge` so Roon Bridge 2.x runs cleanly without `libicu` across reboots and auto-updates, plus shows installed version on the home screen.
@@ -64,7 +64,7 @@ Find your PC/Mac's LAN IP address (for example `192.168.1.50`), open a terminal 
 Quick check (optional — works for `R30`, `X30`, `R26II`, `X26III`, `DR70`, `DR80`):
 ```bash
 curl "http://localhost/firmware/R30/build?selftest=1"
-# Expected output: 2268
+# Expected output: 2269
 ```
 
 ### 2. Point Your Device's Temporary DNS to Your PC/Mac
@@ -75,7 +75,7 @@ curl "http://localhost/firmware/R30/build?selftest=1"
 ### 3. Run System Upgrade
 
 1. Open Web UI → **System Settings → System → System Upgrade → Check for Update**.
-2. Confirm it shows **`5.1.0-custom-public (build 2268)`**.
+2. Confirm it shows **`5.1.0-custom-public (build 2269)`**.
 3. Click **Upgrade** → wait for **Completed** → click **Reboot**.
 
 ### 4. Stop Docker
