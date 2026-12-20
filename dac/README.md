@@ -4,6 +4,9 @@ A transparent, community-developed patch of official **5.1.0 (`build 2267`)** fo
 
 - **R30** *(live-verified)*, **X30**, **R26II**, **X26III**, **DR70**, **DR80**
 
+> [!IMPORTANT]
+> **Required Baseline Firmware:** Upgrading is supported **only from official `5.1.0`** (`build 2267`, or `build 1000` on DR70 — or an existing `5.1.0-custom` build). If your DAC is still on `4.x` or `5.0.x`, update to official `5.1.0` from `www.celaudio.com` first (`ota_server.py` automatically hides this custom update on older firmwares).
+
 - **Zero stock compiled binaries modified** — every stock binary, `/etc/shadow`, and kernel file is byte-for-byte identical to official `2267`. The only 3 added binaries (`scream`, `tune-bridge` v0.2.9, `squeezelite`) are open-source `armv7hf` audio endpoints compiled from pinned Git commits (SHA-256 and upstream links listed in `diff_report.html` and `THIRD_PARTY_LICENSES.md`).
 - **No SSH access required to install** — installs cleanly through the built-in Web UI updater into the inactive A/B SquashFS slot.
 - **1-Click Official Rollback** — inner rootfs build is `2266` (`2267 - 1`) for R30/X30/R26II/X26III/DR80 and `999` (`1000 - 1`) for DR70, so stopping Docker and clicking **Check for Update** restores 100% official stock `5.1.0` directly from `www.celaudio.com` on all 6 models.
