@@ -51,6 +51,14 @@ case "$1" in
         fi
         [ -x "$DAEMON" ] || { echo "$NAME: missing $DAEMON"; exit 1; }
         load_conf
+        # Remap ALSA sysdefault:CARD=X -> hw:CARD=X,DEV=0 to bypass dmix 48 kHz resampling
+        case "$audio_device" in
+            sysdefault:CARD=*)
+                _oaat_card="${audio_device#sysdefault:CARD=}"
+                _oaat_card="${_oaat_card%%,*}"
+                audio_device="hw:CARD=${_oaat_card},DEV=0"
+                ;;
+        esac
         RUNTIME_TOML="/var/run/oaat_runtime.toml"
         mkdir -p /var/run
         cat > "$RUNTIME_TOML" <<EOF
