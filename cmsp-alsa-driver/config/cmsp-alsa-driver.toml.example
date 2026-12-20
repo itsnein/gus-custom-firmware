@@ -17,7 +17,7 @@ start_play_time_ms = 200
 # Receiver ALSA period size (0 = receiver default, or 64..16384)
 period_size = 1024
 
-# Receiver TCP telemetry/NACK report interval (ms, 20..1000)
+# Receiver TCP telemetry/NACK report interval (ms, 20..50)
 report_interval_ms = 50
 
 # UDP audio payload size in bytes (must be one of: 96, 192, 288, 360, 720, 1440)
@@ -29,6 +29,7 @@ retransmit_window = 1024
 
 # Optional diagnostic log file (can also be overridden via CMSP_DRIVER_LOG)
 # log_file = "/tmp/cmsp-alsa-driver.log"
+# log_level = "info"
 
 # Optional static/pinned CMSP endpoints (shown immediately without waiting for mDNS)
 # [[targets]]

@@ -15,7 +15,7 @@ A transparent, community-developed patch of official **6.0.0 (`build 2273`)** fo
 ## What's Changed (vs. Official Stock 6.0.0 build 2273)
 
 1. **CelMusper Player Native DSD Direct Fix** — bundles open-source `libfix_stream0_dsd.so` (preloaded into `celmusper`) so **DSD Direct (Native)** playback works on USB / I2S DACs whose `/proc/asound/cardN/stream0` reports `Format: SPECIAL DSD_U32_BE`.
-2. **Built-in Roon Server Virtual ALSA Drivers for OAAT & CMSP v2** — bundles `libasound_module_pcm_oaat.so` (built from `itsnein/oaat-alsa-driver`) and `libasound_module_pcm_cmsp.so` (built from `cmsp-alsa-driver/`) preloaded into `RAATServer`, allowing Roon to play bit-perfect PCM & Native DSD over LAN to any active OAAT or CMSP v2 endpoint (e.g., R30). Virtual cards appear automatically via mDNS when endpoints are online and hide automatically when offline.
+2. **Built-in Roon Server Virtual ALSA Drivers for OAAT & CMSP v2** — bundles `libasound_module_pcm_oaat.so` (built from `itsnein/oaat-alsa-driver`) and `libasound_module_pcm_cmsp.so` (built from `cmsp-alsa-driver/`), individually configurable under Roon Server settings (`/celmusperos/apps/roon`: start Roon with neither, either one, or both drivers), allowing Roon to play bit-perfect PCM & Native DSD over LAN to any active OAAT or CMSP v2 endpoint (e.g., R30). Virtual cards appear automatically via mDNS when endpoints are online and hide automatically when offline.
 3. **Separate Independent Toggles for All 9 Services** — CelMusper, CelCast, Roon Server, Roon Bridge, HQPlayer NAA, CelMusper Transport, UPnP Server, **Scream**, and **OAAT (Tune Bridge)** can each be toggled independently.
 4. **Bundled Scream (ALSA Receiver) & OAAT (`tune-bridge` v0.2.9)** — open-source network audio endpoints with independent toggles, reboot persistence, and expandable inline Web UI configuration drawers (`>`).
 5. **Qobuz Connect in CelCast Settings** — enabled on S26 (`s26_gen1_default.json`).
@@ -65,7 +65,7 @@ Find your PC/Mac's LAN IP address (for example `192.168.1.50`), open a terminal 
 Quick check (optional):
 ```bash
 curl "http://localhost/firmware/S26/build?selftest=1"
-# Expected output: 2278
+# Expected output: 2279
 ```
 
 ### 2. Point Your S26's Temporary DNS to Your PC/Mac
@@ -76,7 +76,7 @@ curl "http://localhost/firmware/S26/build?selftest=1"
 ### 3. Run System Upgrade
 
 1. Open S26 Web UI → **System Upgrade → Check for Update**.
-2. Confirm it shows **`6.0.0-custom-public (build 2278)`**.
+2. Confirm it shows **`6.0.0-custom-public (build 2279)`**.
 3. Click **Upgrade** → wait for **Upgrade Complete** → click **Reboot**.
 
 ### 4. Stop Docker

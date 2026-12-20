@@ -156,14 +156,17 @@ def patch_vue_appsettings_js(raw: bytes) -> bytes:
 
 
 def patch_celmusperos_conf_default(raw: bytes) -> bytes:
-    """Default Roon Bridge to Disk mode and add Scream/OAAT service toggles."""
+    """Default Roon Bridge to Disk mode and add Scream/OAAT/Roon-driver toggles."""
     text = raw.decode("utf-8")
     text = text.replace("roon_bridge_position=1", "roon_bridge_position=0", 1)
     anchor = "hqplayer_naa=1"
     if anchor in text and "scream=" not in text:
         text = text.replace(
             anchor,
-            anchor + "\n\n# Scream ALSA receiver (0=off, 1=on)\nscream=0\n\n# OAAT / Tune Bridge endpoint (0=off, 1=on)\noaat=0",
+            anchor
+            + "\n\n# Scream ALSA receiver (0=off, 1=on)\nscream=0"
+            + "\n\n# OAAT / Tune Bridge endpoint (0=off, 1=on)\noaat=0"
+            + "\n\n# Virtual ALSA host drivers loaded with Roon Server (0=off, 1=on)\nroon_oaat_driver=1\nroon_cmsp_driver=1",
             1,
         )
     return text.encode("utf-8")
@@ -250,7 +253,7 @@ def patch_celmusper_init(raw: bytes) -> bytes:
 
 
 def patch_roonserver_init(raw: bytes) -> bytes:
-    """Load CMSP v2 and OAAT virtual ALSA host drivers into Roon RAATServer via LD_PRELOAD."""
+    """Conditionally load CMSP v2 and/or OAAT virtual ALSA host drivers into Roon RAATServer."""
     text = raw.decode("utf-8")
     anchor = "export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
     if anchor not in text:
@@ -258,22 +261,41 @@ def patch_roonserver_init(raw: bytes) -> bytes:
     inject = (
         anchor
         + "\n\n"
-        + "# Virtual ALSA host drivers for remote CMSP v2 and OAAT endpoints (RAATServer-only)\n"
-        + "if [ -f /musicapps/celmusper/etc/oaat_driver.toml ]; then\n"
-        + '    export OAAT_DRIVER_CONFIG="/musicapps/celmusper/etc/oaat_driver.toml"\n'
-        + "elif [ -f /celmusper/etc.default/oaat_driver.toml ]; then\n"
-        + '    export OAAT_DRIVER_CONFIG="/celmusper/etc.default/oaat_driver.toml"\n'
-        + "fi\n"
-        + "if [ -f /musicapps/celmusper/etc/cmsp_driver.toml ]; then\n"
-        + '    export CMSP_DRIVER_CONFIG="/musicapps/celmusper/etc/cmsp_driver.toml"\n'
-        + "elif [ -f /celmusper/etc.default/cmsp_driver.toml ]; then\n"
-        + '    export CMSP_DRIVER_CONFIG="/celmusper/etc.default/cmsp_driver.toml"\n'
-        + "fi\n"
-        + '_CUSTOM_RAAT_PRELOAD=""\n'
-        + '[ -f /usr/lib/alsa-lib/libasound_module_pcm_cmsp.so ] && _CUSTOM_RAAT_PRELOAD="/usr/lib/alsa-lib/libasound_module_pcm_cmsp.so"\n'
-        + '[ -f /usr/lib/alsa-lib/libasound_module_pcm_oaat.so ] && _CUSTOM_RAAT_PRELOAD="${_CUSTOM_RAAT_PRELOAD:+${_CUSTOM_RAAT_PRELOAD}:}/usr/lib/alsa-lib/libasound_module_pcm_oaat.so"\n'
-        + '[ -n "$_CUSTOM_RAAT_PRELOAD" ] && export LD_PRELOAD="${_CUSTOM_RAAT_PRELOAD}${LD_PRELOAD:+:$LD_PRELOAD}"\n'
-        + "unset _CUSTOM_RAAT_PRELOAD"
+        + "# Virtual ALSA host drivers for remote CMSP v2 and OAAT endpoints (configurable per driver)\n"
+        + 'if [ "$1" = start ] || [ "$1" = restart ]; then\n'
+        + "    _roon_drv_flag() {\n"
+        + '        _k="$1"\n'
+        + '        _v=""\n'
+        + "        for _f in /musicapps/celmusper/etc/celmusperos.conf /celmusper/etc.default/celmusperos.conf; do\n"
+        + '            if [ -f "$_f" ]; then\n'
+        + '                _v=$(sed -n "s/^[[:space:]]*${_k}[[:space:]]*=[[:space:]]*\\([01]\\)[[:space:]]*$/\\1/p" "$_f" | tail -n 1)\n'
+        + '                [ -n "$_v" ] && break\n'
+        + "            fi\n"
+        + "        done\n"
+        + '        echo "${_v:-1}"\n'
+        + "    }\n"
+        + "    _EN_OAAT=$(_roon_drv_flag roon_oaat_driver)\n"
+        + "    _EN_CMSP=$(_roon_drv_flag roon_cmsp_driver)\n"
+        + '    _CUSTOM_RAAT_PRELOAD=""\n'
+        + '    if [ "$_EN_CMSP" = "1" ] && [ -f /usr/lib/alsa-lib/libasound_module_pcm_cmsp.so ]; then\n'
+        + "        if [ -f /musicapps/celmusper/etc/cmsp_driver.toml ]; then\n"
+        + '            export CMSP_DRIVER_CONFIG="/musicapps/celmusper/etc/cmsp_driver.toml"\n'
+        + "        elif [ -f /celmusper/etc.default/cmsp_driver.toml ]; then\n"
+        + '            export CMSP_DRIVER_CONFIG="/celmusper/etc.default/cmsp_driver.toml"\n'
+        + "        fi\n"
+        + '        _CUSTOM_RAAT_PRELOAD="/usr/lib/alsa-lib/libasound_module_pcm_cmsp.so"\n'
+        + "    fi\n"
+        + '    if [ "$_EN_OAAT" = "1" ] && [ -f /usr/lib/alsa-lib/libasound_module_pcm_oaat.so ]; then\n'
+        + "        if [ -f /musicapps/celmusper/etc/oaat_driver.toml ]; then\n"
+        + '            export OAAT_DRIVER_CONFIG="/musicapps/celmusper/etc/oaat_driver.toml"\n'
+        + "        elif [ -f /celmusper/etc.default/oaat_driver.toml ]; then\n"
+        + '            export OAAT_DRIVER_CONFIG="/celmusper/etc.default/oaat_driver.toml"\n'
+        + "        fi\n"
+        + '        _CUSTOM_RAAT_PRELOAD="${_CUSTOM_RAAT_PRELOAD:+${_CUSTOM_RAAT_PRELOAD}:}/usr/lib/alsa-lib/libasound_module_pcm_oaat.so"\n'
+        + "    fi\n"
+        + '    [ -n "$_CUSTOM_RAAT_PRELOAD" ] && export LD_PRELOAD="${_CUSTOM_RAAT_PRELOAD}${LD_PRELOAD:+:$LD_PRELOAD}"\n'
+        + "    unset _CUSTOM_RAAT_PRELOAD _EN_OAAT _EN_CMSP\n"
+        + "fi"
     )
     return text.replace(anchor, inject, 1).encode("utf-8")
 
@@ -365,7 +387,7 @@ def stream_repack_rootfs(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build custom S26 6.0.0 OTA firmware from source")
-    parser.add_argument("--build", default="2278", help="OTA server build number (default: 2278)")
+    parser.add_argument("--build", default="2279", help="OTA server build number (default: 2279)")
     parser.add_argument(
         "--rootfs-build",
         default="2272",
@@ -469,7 +491,7 @@ def main() -> int:
 
     features = [
         "• Fixed CelMusper Player Native DSD Direct playback on USB / I2S DACs",
-        "• Built-in Roon Server virtual ALSA host drivers for remote OAAT and CMSP v2 endpoints (auto-discovery + auto-hide when offline)",
+        "• Built-in Roon Server virtual ALSA host drivers for remote OAAT and CMSP v2 endpoints (individually configurable in Roon settings)",
         "• Separate independent toggles for all 9 services (including Scream and OAAT)",
         "• Bundled open-source Scream (ALSA) and OAAT (Tune Bridge v0.2.9) with inline Web UI configuration",
         "• Enabled Qobuz Connect in CelCast Settings",

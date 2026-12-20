@@ -52,8 +52,8 @@ impl NegotiatedStreamSpec {
         channels: u8,
         supported_formats: &[CmspFormat],
     ) -> Result<Self, String> {
-        if channels == 0 {
-            return Err("channels must be >= 1".into());
+        if channels == 0 || alsa_rate == 0 {
+            return Err("channels and sample rate must be >= 1".into());
         }
         let ch = channels as usize;
         let has = |f: CmspFormat| supported_formats.is_empty() || supported_formats.contains(&f);
@@ -173,10 +173,13 @@ impl NegotiatedStreamSpec {
                 })
             }
             SND_PCM_FORMAT_DSD_U32_BE => {
+                let raw_dsd_bps = alsa_rate
+                    .checked_mul(32)
+                    .ok_or_else(|| "DSD sample rate overflow".to_string())?;
+                if dsd_multiplier_from_bps(raw_dsd_bps).is_none() {
+                    return Err(format!("invalid DSD32 container rate {alsa_rate} Hz"));
+                }
                 if has(CmspFormat::DsdU32Be) {
-                    let raw_dsd_bps = alsa_rate
-                        .checked_mul(32)
-                        .ok_or_else(|| "DSD sample rate overflow".to_string())?;
                     Ok(Self {
                         alsa_format,
                         alsa_rate,
@@ -188,9 +191,6 @@ impl NegotiatedStreamSpec {
                         transform: SampleTransform::Identity,
                     })
                 } else if has(CmspFormat::DsdU32Le) {
-                    let raw_dsd_bps = alsa_rate
-                        .checked_mul(32)
-                        .ok_or_else(|| "DSD sample rate overflow".to_string())?;
                     Ok(Self {
                         alsa_format,
                         alsa_rate,
@@ -206,10 +206,13 @@ impl NegotiatedStreamSpec {
                 }
             }
             SND_PCM_FORMAT_DSD_U32_LE => {
+                let raw_dsd_bps = alsa_rate
+                    .checked_mul(32)
+                    .ok_or_else(|| "DSD sample rate overflow".to_string())?;
+                if dsd_multiplier_from_bps(raw_dsd_bps).is_none() {
+                    return Err(format!("invalid DSD32 container rate {alsa_rate} Hz"));
+                }
                 if has(CmspFormat::DsdU32Le) {
-                    let raw_dsd_bps = alsa_rate
-                        .checked_mul(32)
-                        .ok_or_else(|| "DSD sample rate overflow".to_string())?;
                     Ok(Self {
                         alsa_format,
                         alsa_rate,
@@ -221,9 +224,6 @@ impl NegotiatedStreamSpec {
                         transform: SampleTransform::Identity,
                     })
                 } else if has(CmspFormat::DsdU32Be) {
-                    let raw_dsd_bps = alsa_rate
-                        .checked_mul(32)
-                        .ok_or_else(|| "DSD sample rate overflow".to_string())?;
                     Ok(Self {
                         alsa_format,
                         alsa_rate,
@@ -292,6 +292,25 @@ impl NegotiatedStreamSpec {
     /// Wire bytes per second for exact buffer duration calculations.
     pub fn wire_bytes_per_sec(&self) -> f64 {
         self.alsa_rate as f64 * self.wire_frame_bytes as f64
+    }
+
+    /// Returns `Some(64 | 128 | 256 | 512)` for DSD streams, or `None` for PCM.
+    pub fn dsd_multiplier(&self) -> Option<u32> {
+        if self.wire_format.is_dsd() {
+            dsd_multiplier_from_bps(self.wire_sample_rate)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn dsd_multiplier_from_bps(raw_bps: u32) -> Option<u32> {
+    match raw_bps {
+        2_822_400 => Some(64),
+        5_644_800 => Some(128),
+        11_289_600 => Some(256),
+        22_579_200 => Some(512),
+        _ => None,
     }
 }
 

@@ -7,6 +7,7 @@
   const EXTRA_ACTION_URL = "/api/action?action=/celmusper/sbin/home/endpoint_extra_ctl.sh";
   const PANEL_ID = "cm-multiapp-panel";
   const MTU_PANEL_ID = "cm-mtu-panel";
+  const ROON_DRIVERS_PANEL_ID = "cm-roon-drivers-panel";
   const POLL_MS = 5000;
   const MTU_PRESETS = [1500, 4096, 9000];
 
@@ -475,7 +476,9 @@
   function tryMount() {
     const path = window.location.pathname;
     const isCelmusperosPage = path === "/celmusperos" || path === "/celmusperos/";
-    const isSettingsPage = path.startsWith("/player/celmusperos-settings");
+    const isSettingsPage = path.startsWith("/player/celmusperos-settings") || path.startsWith("/system-setting");
+    const isRoonAppPage = path === "/celmusperos/apps/roon" || path === "/celmusperos/apps/roon/";
+    const isMusicAppTabsPage = path.startsWith("/musicapp-setting");
 
     const existing = document.getElementById(PANEL_ID);
     if (!isCelmusperosPage) {
@@ -517,6 +520,34 @@
           netGrid.appendChild(mtuPanel);
         }
         initMtuPanel();
+      }
+    }
+
+    const existingRoonDrv = document.getElementById(ROON_DRIVERS_PANEL_ID);
+    if (!isRoonAppPage && !isMusicAppTabsPage) {
+      if (existingRoonDrv) existingRoonDrv.remove();
+    } else {
+      let roonGrid = null;
+      if (isRoonAppPage) {
+        roonGrid = document.querySelector(".app-settings-page .tab-content .card-grid");
+      } else if (isMusicAppTabsPage) {
+        const tabBtns = Array.from(document.querySelectorAll(".tabs-wrapper .tab-button"));
+        const cardGrids = Array.from(document.querySelectorAll(".tab-content .card-grid"));
+        const roonIdx = tabBtns.findIndex((b) =>
+          /^roon\s*server$/i.test((b.textContent || "").trim())
+        );
+        roonGrid = roonIdx >= 0 && cardGrids[roonIdx] ? cardGrids[roonIdx] : null;
+      }
+      if (roonGrid && (!existingRoonDrv || existingRoonDrv.parentElement !== roonGrid)) {
+        if (existingRoonDrv) existingRoonDrv.remove();
+        const drvPanel = document.createElement("section");
+        drvPanel.id = ROON_DRIVERS_PANEL_ID;
+        if (roonGrid.children.length > 0) {
+          roonGrid.insertBefore(drvPanel, roonGrid.children[1] || null);
+        } else {
+          roonGrid.appendChild(drvPanel);
+        }
+        initRoonDriversPanel();
       }
     }
   }
@@ -632,6 +663,194 @@
       mtuErr = true;
       mtuMsg = "Failed to load MTU status";
       renderMtuPanel();
+    }
+  }
+
+  let roonDrvState = null;
+  let roonDrvDraft = { oaat: true, cmsp: true };
+  let roonDrvBusy = false;
+  let roonDrvMsg = "";
+  let roonDrvErr = false;
+
+  function isRoonDrvDirty() {
+    if (!roonDrvState) return false;
+    const savedOaat = roonDrvState.oaat_enabled !== "0";
+    const savedCmsp = roonDrvState.cmsp_enabled !== "0";
+    return roonDrvDraft.oaat !== savedOaat || roonDrvDraft.cmsp !== savedCmsp;
+  }
+
+  function buildDriverBadge(loaded, savedEnabled, roonRunning) {
+    if (roonRunning) {
+      return loaded
+        ? `<span class="cm-badge running">Loaded in Roon</span>`
+        : `<span class="cm-badge">Not Loaded</span>`;
+    }
+    return savedEnabled
+      ? `<span class="cm-badge">Enabled on Start</span>`
+      : `<span class="cm-badge">Disabled</span>`;
+  }
+
+  function renderRoonDriversPanel() {
+    const panel = document.getElementById(ROON_DRIVERS_PANEL_ID);
+    if (!panel) return;
+
+    const roonRunning = !!(roonDrvState && roonDrvState.roon_running);
+    const savedOaat = roonDrvState ? roonDrvState.oaat_enabled !== "0" : true;
+    const savedCmsp = roonDrvState ? roonDrvState.cmsp_enabled !== "0" : true;
+    const oaatLoaded = !!(roonDrvState && roonDrvState.oaat_loaded);
+    const cmspLoaded = !!(roonDrvState && roonDrvState.cmsp_loaded);
+    const dirty = isRoonDrvDirty();
+
+    const roonBadge = roonDrvState
+      ? `<span class="cm-badge ${roonRunning ? "running" : ""}">${roonRunning ? "Roon Running" : "Roon Stopped"}</span>`
+      : "";
+    const applyLabel = roonRunning ? "Save &amp; Restart Roon" : "Save Settings";
+    const hintMsg =
+      roonDrvMsg ||
+      (dirty
+        ? roonRunning
+          ? "Unsaved changes — click Save & Restart Roon to apply."
+          : "Unsaved changes — click Save Settings to persist."
+        : "");
+
+    panel.innerHTML = `
+      <div class="cm-header">
+        <div class="cm-title">Virtual ALSA Network Drivers ${roonBadge}</div>
+        <div class="cm-actions">
+          <button type="button" class="cm-btn" id="cm-rdrv-refresh" ${roonDrvBusy ? "disabled" : ""}>Refresh</button>
+        </div>
+      </div>
+      <div class="cm-subtitle">
+        Choose which network transport host drivers start with Roon Server (none, either one, or both). Discovered endpoints appear in Roon Audio only while online.
+      </div>
+      <div class="cm-list">
+        <div class="cm-card ${roonDrvDraft.oaat ? "is-active" : ""}">
+          <div class="cm-card-info">
+            <div class="cm-card-name">
+              OAAT Host Driver
+              ${roonDrvState ? buildDriverBadge(oaatLoaded, savedOaat, roonRunning) : ""}
+            </div>
+            <div class="cm-card-desc">Stream bit-perfect PCM (up to 768 kHz) &amp; Native DSD from Roon to OAAT / Tune Bridge endpoints</div>
+          </div>
+          <div class="cm-card-right">
+            <button
+              type="button"
+              role="switch"
+              aria-checked="${roonDrvDraft.oaat ? "true" : "false"}"
+              aria-label="Toggle OAAT Host Driver for Roon Server"
+              class="cm-toggle ${roonDrvDraft.oaat ? "checked" : ""}"
+              id="cm-rdrv-oaat"
+              ${roonDrvBusy || !roonDrvState ? "disabled" : ""}
+            ></button>
+          </div>
+        </div>
+        <div class="cm-card ${roonDrvDraft.cmsp ? "is-active" : ""}">
+          <div class="cm-card-info">
+            <div class="cm-card-name">
+              CMSP v2 Host Driver
+              ${roonDrvState ? buildDriverBadge(cmspLoaded, savedCmsp, roonRunning) : ""}
+            </div>
+            <div class="cm-card-desc">Stream bit-perfect PCM &amp; Native DSD from Roon to CelMusper Transport (CMSP v2) endpoints</div>
+          </div>
+          <div class="cm-card-right">
+            <button
+              type="button"
+              role="switch"
+              aria-checked="${roonDrvDraft.cmsp ? "true" : "false"}"
+              aria-label="Toggle CMSP v2 Host Driver for Roon Server"
+              class="cm-toggle ${roonDrvDraft.cmsp ? "checked" : ""}"
+              id="cm-rdrv-cmsp"
+              ${roonDrvBusy || !roonDrvState ? "disabled" : ""}
+            ></button>
+          </div>
+        </div>
+      </div>
+      <div class="cm-rdrv-footer">
+        <button type="button" class="cm-btn-primary" id="cm-rdrv-save" ${roonDrvBusy || !roonDrvState ? "disabled" : ""}>${applyLabel}</button>
+        <span class="cm-status-msg ${roonDrvErr ? "error" : ""}">${escAttr(hintMsg)}</span>
+      </div>
+    `;
+
+    const oaatBtn = panel.querySelector("#cm-rdrv-oaat");
+    if (oaatBtn) {
+      oaatBtn.addEventListener("click", () => {
+        roonDrvDraft.oaat = !roonDrvDraft.oaat;
+        roonDrvErr = false;
+        roonDrvMsg = "";
+        renderRoonDriversPanel();
+      });
+    }
+
+    const cmspBtn = panel.querySelector("#cm-rdrv-cmsp");
+    if (cmspBtn) {
+      cmspBtn.addEventListener("click", () => {
+        roonDrvDraft.cmsp = !roonDrvDraft.cmsp;
+        roonDrvErr = false;
+        roonDrvMsg = "";
+        renderRoonDriversPanel();
+      });
+    }
+
+    const refreshBtn = panel.querySelector("#cm-rdrv-refresh");
+    if (refreshBtn) {
+      refreshBtn.addEventListener("click", () => initRoonDriversPanel());
+    }
+
+    const saveBtn = panel.querySelector("#cm-rdrv-save");
+    if (saveBtn) {
+      saveBtn.addEventListener("click", async () => {
+        roonDrvBusy = true;
+        roonDrvErr = false;
+        roonDrvMsg = roonRunning
+          ? "Saving and restarting Roon Server..."
+          : "Saving driver settings...";
+        renderRoonDriversPanel();
+        try {
+          const data = await callExtraApi({
+            op: "save_roon_drivers",
+            oaat_driver: roonDrvDraft.oaat ? "1" : "0",
+            cmsp_driver: roonDrvDraft.cmsp ? "1" : "0"
+          });
+          if (data && data.roon_drivers) {
+            roonDrvState = data.roon_drivers;
+            roonDrvDraft.oaat = roonDrvState.oaat_enabled !== "0";
+            roonDrvDraft.cmsp = roonDrvState.cmsp_enabled !== "0";
+          }
+          roonDrvErr = !(data && data.success);
+          roonDrvMsg = (data && data.message) || "Saved";
+        } catch (err) {
+          roonDrvErr = true;
+          roonDrvMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          roonDrvBusy = false;
+          renderRoonDriversPanel();
+        }
+      });
+    }
+  }
+
+  async function initRoonDriversPanel() {
+    roonDrvBusy = true;
+    roonDrvErr = false;
+    roonDrvMsg = "Loading driver status...";
+    renderRoonDriversPanel();
+    try {
+      const data = await callExtraApi({ op: "get_roon_drivers" });
+      if (data && data.success && data.roon_drivers) {
+        roonDrvState = data.roon_drivers;
+        roonDrvDraft.oaat = roonDrvState.oaat_enabled !== "0";
+        roonDrvDraft.cmsp = roonDrvState.cmsp_enabled !== "0";
+        roonDrvMsg = "";
+      } else {
+        roonDrvErr = true;
+        roonDrvMsg = (data && data.message) || "Failed to load driver settings";
+      }
+    } catch (err) {
+      roonDrvErr = true;
+      roonDrvMsg = "Error: " + (err && err.message ? err.message : String(err));
+    } finally {
+      roonDrvBusy = false;
+      renderRoonDriversPanel();
     }
   }
 
