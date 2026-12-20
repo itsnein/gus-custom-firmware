@@ -7,6 +7,8 @@
 #   {"op":"get_config"}
 #   {"op":"save_scream","device":"hw:0,0","mode":"multicast","group":"239.255.77.77","port":"4010","latency":"50","iface":"eno1"}
 #   {"op":"save_oaat","name":"Gustard S26","audio_device":"sysdefault:CARD=Output","dsd":"0","port":"9740"}
+#   {"op":"get_roon_drivers"}
+#   {"op":"save_roon_drivers","oaat_driver":"1|0","cmsp_driver":"1|0"}
 
 source "/celmusper/sbin/utils/platform_utils.sh"
 source "/celmusper/sbin/utils/json_utils.sh"
@@ -75,6 +77,58 @@ read_oaat_conf() {
             esac
         done < "$OAAT_CONF"
     fi
+}
+
+read_roon_drivers_state() {
+    rd_oaat_en=$(get_celmusperos_value "roon_oaat_driver")
+    rd_cmsp_en=$(get_celmusperos_value "roon_cmsp_driver")
+    [ "$rd_oaat_en" != "0" ] && rd_oaat_en="1"
+    [ "$rd_cmsp_en" != "0" ] && rd_cmsp_en="1"
+
+    rd_roon_running="false"
+    if cel_is_active roonserver || cel_is_active roonserverram; then
+        rd_roon_running="true"
+    fi
+
+    rd_oaat_loaded="false"
+    rd_cmsp_loaded="false"
+    if [ "$rd_roon_running" = "true" ]; then
+        local cfile pid cmd
+        for cfile in /proc/[0-9]*/cmdline; do
+            [ -r "$cfile" ] || continue
+            cmd=$(tr '\0' ' ' < "$cfile" 2>/dev/null) || continue
+            case "$cmd" in
+                *"/RoonServer/"*)
+                    pid="${cfile#/proc/}"
+                    pid="${pid%/cmdline}"
+                    if grep -q "libasound_module_pcm_oaat.so" "/proc/${pid}/maps" 2>/dev/null; then
+                        rd_oaat_loaded="true"
+                    fi
+                    if grep -q "libasound_module_pcm_cmsp.so" "/proc/${pid}/maps" 2>/dev/null; then
+                        rd_cmsp_loaded="true"
+                    fi
+                    ;;
+            esac
+        done
+    fi
+}
+
+emit_roon_drivers() {
+    local ok="$1" msg="$2"
+    read_roon_drivers_state
+    cat <<EOF
+{
+  "success": ${ok},
+  "message": "$(json_esc "$msg")",
+  "roon_drivers": {
+    "oaat_enabled": "${rd_oaat_en}",
+    "cmsp_enabled": "${rd_cmsp_en}",
+    "roon_running": ${rd_roon_running},
+    "oaat_loaded": ${rd_oaat_loaded},
+    "cmsp_loaded": ${rd_cmsp_loaded}
+  }
+}
+EOF
 }
 
 friendly_card_name() {
@@ -267,6 +321,49 @@ EOF
             emit_config true "OAAT settings saved and service restarted"
         else
             emit_config true "OAAT settings saved"
+        fi
+        ;;
+    get_roon_drivers)
+        emit_roon_drivers true "OK"
+        ;;
+    save_roon_drivers)
+        n_oaat=$(sanitize_val "$(get_json_value "$JSON_INPUT" "oaat_driver")")
+        n_cmsp=$(sanitize_val "$(get_json_value "$JSON_INPUT" "cmsp_driver")")
+        [ "$n_oaat" != "0" ] && n_oaat="1"
+        [ "$n_cmsp" != "0" ] && n_cmsp="1"
+
+        set_celmusperos_value "roon_oaat_driver" "$n_oaat"
+        set_celmusperos_value "roon_cmsp_driver" "$n_cmsp"
+        sync
+
+        if cel_is_active roonserverram; then
+            cel_restart roonserverram >/dev/null 2>&1
+            for _i in 1 2 3 4 5 6; do
+                sleep 1
+                read_roon_drivers_state
+                if [ "$rd_roon_running" = "true" ]; then
+                    if { { [ "$n_oaat" = "1" ] && [ "$rd_oaat_loaded" = "true" ]; } || { [ "$n_oaat" = "0" ] && [ "$rd_oaat_loaded" = "false" ]; }; } && \
+                       { { [ "$n_cmsp" = "1" ] && [ "$rd_cmsp_loaded" = "true" ]; } || { [ "$n_cmsp" = "0" ] && [ "$rd_cmsp_loaded" = "false" ]; }; }; then
+                        break
+                    fi
+                fi
+            done
+            emit_roon_drivers true "Saved and restarted Roon Server (RAM mode)"
+        elif cel_is_active roonserver; then
+            cel_restart roonserver >/dev/null 2>&1
+            for _i in 1 2 3 4 5 6; do
+                sleep 1
+                read_roon_drivers_state
+                if [ "$rd_roon_running" = "true" ]; then
+                    if { { [ "$n_oaat" = "1" ] && [ "$rd_oaat_loaded" = "true" ]; } || { [ "$n_oaat" = "0" ] && [ "$rd_oaat_loaded" = "false" ]; }; } && \
+                       { { [ "$n_cmsp" = "1" ] && [ "$rd_cmsp_loaded" = "true" ]; } || { [ "$n_cmsp" = "0" ] && [ "$rd_cmsp_loaded" = "false" ]; }; }; then
+                        break
+                    fi
+                fi
+            done
+            emit_roon_drivers true "Saved and restarted Roon Server"
+        else
+            emit_roon_drivers true "Saved (will apply when Roon Server starts)"
         fi
         ;;
     *)

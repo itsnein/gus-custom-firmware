@@ -39,7 +39,7 @@ gus-custom-firmware/
 
 ### S26 (`s26/`, based on official 6.0.0 build `2273` → custom `2279`)
 - **CelMusper Player Native DSD Direct fix** (`s26/src/fix_stream0_dsd.c` → `libfix_stream0_dsd.so`) — fixes DSD Direct (Native) playback on USB / I2S DACs where Linux prints `Format: SPECIAL DSD_U32_BE` in `/proc/asound/cardN/stream0`.
-- **Built-in Roon Server virtual ALSA drivers for OAAT & CMSP v2** — compiled from source (`itsnein/oaat-alsa-driver` from Git + in-repo `cmsp-alsa-driver/`), allowing Roon to stream bit-perfect PCM (up to 768 kHz) and Native DSD (up to DSD512) directly to remote OAAT and CMSP v2 (`celmusper-transport`) endpoints. Endpoints appear dynamically in Roon via mDNS when online and hide automatically when offline.
+- **Built-in Roon Server virtual ALSA drivers for OAAT & CMSP v2** — compiled from source (`itsnein/oaat-alsa-driver` from Git + in-repo `cmsp-alsa-driver/`), allowing Roon to stream bit-perfect PCM (up to 768 kHz) and Native DSD (up to DSD512) directly to remote OAAT and CMSP v2 (`celmusper-transport`) endpoints. Individually configurable under Roon Server settings (`/celmusperos/apps/roon`: start Roon with neither, either one, or both drivers); discovered endpoints appear dynamically via mDNS when online and hide automatically when offline.
 - **Independent toggles for all 9 services** (including bundled **Scream** ALSA receiver and **OAAT / Tune Bridge v0.2.9**) with expandable inline `>` Web UI configuration drawers.
 - **Qobuz Connect** enabled in CelCast Settings.
 - **Live no-reboot Roon Server Disk ↔ RAM switching** (copies/frees `/celmusper/RoonServer` with tmpfs space checks and restarts Roon automatically).
