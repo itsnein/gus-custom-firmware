@@ -29,6 +29,7 @@ gus-custom-firmware/
 │   └── Dockerfile.squashfs   # Debian Bookworm helper (python3 + squashfs-tools) for macOS/Windows
 ├── cmsp/                     # Reverse-engineered CMSP v2 protocol technical documentation
 ├── cmsp-alsa-driver/         # Standalone pure-Rust CMSP v2 virtual ALSA host driver (Roon & Linux ALSA)
+├── docs/                     # Protocol comparison & architecture reference docs (RAAT vs. OAAT vs. CMSP v2)
 ├── s26/                      # S26 6.0.0 overlays, Native DSD C shim source, OTA docker-compose.yml, README.md
 └── dac/                      # ARMv7 DAC 5.1.0 overlays, OTA docker-compose.yml, README.md
 ```
@@ -60,6 +61,7 @@ Supports **R30** *(live-verified)*, **X30**, **R26II**, **X26III**, **DR70**, an
 - **1-Click Official Rollback** (inner rootfs build `2266 < 2267` for R30/X30/R26II/X26III/DR80, and `999 < 1000` for DR70).
 
 ### Standalone Linux Host Drivers & Protocol Docs
+- **[Protocol Comparison: RAAT vs. OAAT vs. CMSP v2](docs/protocol-comparison.md):** Concise technical overview, core principles, architectural comparison, and drawbacks of each network audio protocol.
 - **[CMSP v2 Protocol Specification](cmsp/README.md):** Unofficial reverse-engineered technical reference for CelAudio's CMSP v2 (`celmusper-transport`) protocol.
 - **[`cmsp-alsa-driver/`](cmsp-alsa-driver/README.md):** Standalone pure-Rust virtual ALSA host driver so **any** Linux Roon Server (Debian/Ubuntu/Arch/DietPi/RPi/NUC) — not just S26 — can stream bit-perfect PCM & Native DSD to CMSP v2 endpoints (e.g., R30).
 - **[`itsnein/oaat-alsa-driver`](https://github.com/itsnein/oaat-alsa-driver):** Standalone pure-Rust OAAT virtual ALSA host driver (automatically cloned and built from source during `./build.sh s26`).
