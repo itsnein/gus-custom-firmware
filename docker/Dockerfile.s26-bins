@@ -35,9 +35,11 @@ RUN git clone https://github.com/duncanthrax/scream.git scream \
     && strip scream \
     && install -Dm755 scream /out/scream
 
-# 2. Build OAAT Tune Bridge (v0.2.9)
+# 2. Build OAAT Tune Bridge (v0.2.9 + RT core-affinity/MMAP/mlockall patch, x86_64)
+COPY dac/patches/oaat-rt-affinity.patch /src/oaat-rt-affinity.patch
 RUN git clone --depth 1 --branch "${OAAT_TAG}" https://github.com/Tune-Audio/oaat.git oaat \
     && cd oaat \
+    && git apply /src/oaat-rt-affinity.patch \
     && cargo build --release --bin tune-bridge \
     && strip target/release/tune-bridge \
     && install -Dm755 target/release/tune-bridge /out/tune-bridge

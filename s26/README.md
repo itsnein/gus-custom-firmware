@@ -15,8 +15,9 @@ A transparent, community-developed patch of official **6.0.0 (`build 2273`)** fo
 ## What's Changed (vs. Official Stock 6.0.0 build 2273)
 
 1. **CelMusper Player Native DSD Direct Fix** — bundles open-source `libfix_stream0_dsd.so` (preloaded into `celmusper`) so **DSD Direct (Native)** playback works on USB / I2S DACs whose `/proc/asound/cardN/stream0` reports `Format: SPECIAL DSD_U32_BE`.
-2. **Built-in Roon Server Virtual ALSA Drivers for OAAT & CMSP v2** — bundles `libasound_module_pcm_oaat.so` (built from `itsnein/oaat-alsa-driver`) and `libasound_module_pcm_cmsp.so` (built from `cmsp-alsa-driver/`), individually configurable under Roon Server settings (`/celmusperos/apps/roon`: start Roon with neither, either one, or both drivers), allowing Roon to play bit-perfect PCM & Native DSD over LAN to any active OAAT or CMSP v2 endpoint (e.g., R30). Virtual cards appear automatically via mDNS when endpoints are online and hide automatically when offline.
-3. **Separate Independent Toggles for All 9 Services** — CelMusper, CelCast, Roon Server, Roon Bridge, HQPlayer NAA, CelMusper Transport, UPnP Server, **Scream**, and **OAAT (Tune Bridge)** can each be toggled independently.
+2. **Built-in Roon Server Virtual ALSA Drivers for OAAT & CMSP v2 + Uncompressed RAAT Toggle** — bundles `libasound_module_pcm_oaat.so` (built from `itsnein/oaat-alsa-driver`) and `libasound_module_pcm_cmsp.so` (built from `cmsp-alsa-driver/`), individually configurable under Roon Server settings (`/celmusperos/apps/roon`) alongside a **RAAT Wire FLAC / Uncompressed Raw PCM** toggle (`-bit:roon.broker.raat_flac=false`), allowing Roon to play bit-perfect PCM & Native DSD over LAN to any active OAAT or CMSP v2 endpoint (e.g., R30). Virtual cards appear automatically via mDNS when endpoints are online and hide automatically when offline.
+3. **Real-Time Core-Affinity & IRQ Isolation for S26 Endpoints** (`rt_audio_tune.sh`) — isolates NIC IRQs on Core 0 and USB/I2S audio IRQs + ALSA `MMAP` / `mlockall` playback on the dedicated audio core (`play_cpu_core`) when using S26 as an OAAT or CelMusper Transport endpoint.
+4. **Separate Independent Toggles for All 9 Services** — CelMusper, CelCast, Roon Server, Roon Bridge, HQPlayer NAA, CelMusper Transport, UPnP Server, **Scream**, and **OAAT (Tune Bridge, bit-perfect `hw:0,0` default)** can each be toggled independently.
 4. **Bundled Scream (ALSA Receiver) & OAAT (`tune-bridge` v0.2.9)** — open-source network audio endpoints with independent toggles, reboot persistence, and expandable inline Web UI configuration drawers (`>`).
 5. **Qobuz Connect in CelCast Settings** — enabled on S26 (`s26_gen1_default.json`).
 6. **Live No-Reboot Roon Server Disk ↔ RAM Switching** — switches between Disk and RAM with tmpfs free-space checks and automatic restart without rebooting.
@@ -24,7 +25,7 @@ A transparent, community-developed patch of official **6.0.0 (`build 2273`)** fo
 8. **Post-Reboot Service Persistence** — re-enabled `musicapps_all_start.sh` on boot so enabled services restart automatically after reboot.
 9. **Wired Ethernet MTU Setting** — added under **Network** settings (`1500` / `4096` / `9000` presets + custom `1280–9000`, applied live & saved across reboots).
 10. **Roon Bridge Disk Mode Default** (`roon_bridge_position=0`) — so Roon Bridge self-updates survive reboots.
-11. **Static/DHCP Network Switch Fix** — only restarts `CelCast` / `UPnP Server` if they were already running.
+11. **OTA 30s CGI Timeout & Static/DHCP Network Switch Fixes** — detaches `install.sh` stdio so upgrades never hit the 30s Web UI timeout on slow Wi-Fi / Windows Docker NAT, and only restarts `CelCast` / `UPnP Server` if they were already running.
 12. **1-Click Official Rollback** — inner rootfs build `2272` restores official stock `2273` anytime from `www.celaudio.com`.
 
 ---
@@ -59,13 +60,14 @@ Find your PC/Mac's LAN IP address (for example `192.168.1.50`), open a terminal 
   ```
 - **Windows (PowerShell):**
   ```powershell
-  $env:OTA_HOST_IP="192.168.1.50"; docker compose up -d
+  $env:OTA_HOST_IP="192.168.1.50"; $env:DEVICE_IP="<S26_IP>"; docker compose up -d
   ```
+  *(On Windows, use `curl.exe` instead of PowerShell's `curl` alias, and allow inbound ports `53` UDP/TCP and `80` TCP with `-Profile Any` in Windows Firewall if the S26 cannot reach your PC.)*
 
 Quick check (optional):
 ```bash
 curl "http://localhost/firmware/S26/build?selftest=1"
-# Expected output: 2279
+# Expected output: 2280 (on Windows PowerShell use: curl.exe)
 ```
 
 ### 2. Point Your S26's Temporary DNS to Your PC/Mac
@@ -76,7 +78,7 @@ curl "http://localhost/firmware/S26/build?selftest=1"
 ### 3. Run System Upgrade
 
 1. Open S26 Web UI → **System Upgrade → Check for Update**.
-2. Confirm it shows **`6.0.0-custom-public (build 2279)`**.
+2. Confirm it shows **`6.0.0-custom-public (build 2280)`**.
 3. Click **Upgrade** → wait for **Upgrade Complete** → click **Reboot**.
 
 ### 4. Stop Docker

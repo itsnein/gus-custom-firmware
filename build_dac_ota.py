@@ -226,7 +226,14 @@ def patch_roonbridge_init(path: Path) -> None:
         if launch_target not in text:
             raise RuntimeError(f"Could not locate DAEMON_EXECUTABLE launch line in {path}")
         launch_replacement = (
-            '    if [ -f "/celmusper/lib/libraat_memfix.so" ]; then\n'
+            '    _RB_MODE="memfix"\n'
+            '    if [ -f "/musicapps/celmusper/etc/roonbridge.conf" ]; then\n'
+            '        _m=$(sed -n \'s/^[[:space:]]*mode[[:space:]]*=[[:space:]]*\\([a-z0-9_]*\\)[[:space:]]*$/\\1/p\' /musicapps/celmusper/etc/roonbridge.conf | tail -n 1)\n'
+            '        [ -n "$_m" ] && _RB_MODE="$_m"\n'
+            "    fi\n"
+            '    if [ "$_RB_MODE" = "memfix_raw_pcm" ] && [ -f "/celmusper/lib/libraat_memfix.so" ]; then\n'
+            '        RAAT_DISABLE_WIRE_FLAC=1 LD_PRELOAD="/celmusper/lib/libraat_memfix.so" nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS >>"$LOGFILE" 2>&1 &\n'
+            '    elif [ "$_RB_MODE" != "stock" ] && [ -f "/celmusper/lib/libraat_memfix.so" ]; then\n'
             '        LD_PRELOAD="/celmusper/lib/libraat_memfix.so" nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS >>"$LOGFILE" 2>&1 &\n'
             "    else\n"
             '        nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS >>"$LOGFILE" 2>&1 &\n'
@@ -278,14 +285,28 @@ def patch_musicapps_all_start(path: Path) -> None:
 
 
 def patch_install_sh(raw: bytes, rootfs_build: str, ota_build: str) -> bytes:
-    if rootfs_build == ota_build:
-        return raw
     text = raw.decode("utf-8")
-    anchor = 'log "==== install.sh completed'
-    inject = f'echo "{rootfs_build}" > "$SERVER_BUILD_FILE"\nsync\n{anchor}'
-    if anchor not in text:
-        raise RuntimeError("Could not locate install.sh completed log line")
-    return text.replace(anchor, inject, 1).encode("utf-8")
+
+    # Stock firmware_upgrade.sh launches install.sh in background without closing stdout/stderr.
+    # Detach stdio immediately so cgi-action2 gets EOF in <0.1s even over slow Wi-Fi / Windows NAT.
+    url_anchor = 'BASE_URL="${BASE_URL%/}"'
+    if url_anchor not in text:
+        raise RuntimeError("Could not locate BASE_URL normalization line in install.sh")
+    if "exec </dev/null >/dev/null 2>&1" not in text:
+        text = text.replace(
+            url_anchor,
+            url_anchor + "\nexec </dev/null >/dev/null 2>&1",
+            1,
+        )
+
+    if rootfs_build != ota_build:
+        anchor = 'log "==== install.sh completed'
+        inject = f'echo "{rootfs_build}" > "$SERVER_BUILD_FILE"\nsync\n{anchor}'
+        if anchor not in text:
+            raise RuntimeError("Could not locate install.sh completed log line")
+        text = text.replace(anchor, inject, 1)
+
+    return text.encode("utf-8")
 
 
 def copy_with_mode(src: Path, dst: Path, mode: int) -> None:
@@ -340,6 +361,7 @@ def build_variant(
             ("etc/init.d/oaat", 0o755),
             ("etc/init.d/squeezelite", 0o755),
             ("etc/init.d/cmt", 0o755),
+            ("celmusper/sbin/utils/rt_audio_tune.sh", 0o755),
             ("celmusper/sbin/home/multiapp_ctl.sh", 0o755),
             ("celmusper/sbin/home/wired_mtu_ctl.sh", 0o755),
             ("celmusper/sbin/home/endpoint_extra_ctl.sh", 0o755),
@@ -394,12 +416,13 @@ def build_variant(
     (target_dir / "musicapps_version").write_text("2\n", encoding="utf-8")
 
     features = [
-        "• Added Scream, OAAT (Tune Bridge: 32-bit / 768 kHz PCM + Native DSD), and Squeezelite endpoints with Web UI settings",
+        "• Added Scream, OAAT (Tune Bridge: 32-bit / 768 kHz PCM + Native DSD, bit-perfect hw:0,0 default), and Squeezelite endpoints with Web UI settings",
+        "• Added real-time dual-core audio & IRQ isolation (Core 0 Ethernet vs dedicated audio core USB/I2S + ALSA MMAP / mlockall / SCHED_FIFO 85 for OAAT & CelMusper Transport)",
         "• CelMusper Transport now works as a normal independent toggle without forced page redirect",
-        "• Fixed Roon Bridge 2.x startup and eliminated RAATServer memory exhaustion / freeze during playback (libraat_memfix.so + .NET 8 low-RAM cap)",
+        "• Fixed Roon Bridge 2.x startup and RAATServer memory exhaustion with selectable Web UI mode (Memory Fix / Uncompressed Raw PCM / Stock)",
         "• Added CelCast Streaming Volume Mode setting (default: Fixed / Bit-Perfect + DSD)",
         "• Added Wired Ethernet MTU setting under System Settings -> Network",
-        "• Fixed Static/DHCP switch starting stopped services",
+        "• Fixed OTA installer 30s CGI timeout on slow links / Windows Docker NAT and Static/DHCP switch starting stopped services",
         "• Easy rollback: check for updates from www.celaudio.com to restore official 5.1.0",
     ]
     note = f"{version_str}\n\n" + "\n".join(features) + "\n"
@@ -409,7 +432,7 @@ def build_variant(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build custom ARMv7 DAC 5.1.0 OTA firmware from source")
-    parser.add_argument("--build", default="2270", help="OTA server build number (default: 2270)")
+    parser.add_argument("--build", default="2271", help="OTA server build number (default: 2271)")
     parser.add_argument("--variant", choices=["both", "gdac", "dr70"], default="both", help="Which OTA variants to build (default: both)")
     parser.add_argument("--version", default="", help="Display version string")
     parser.add_argument("--stock-dir", default=str(DEFAULT_STOCK_DIR), help="Stock OTA cache directory")

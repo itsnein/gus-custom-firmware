@@ -4,6 +4,12 @@
 # Starts/stops /celmusper/bin/celmusper-transport WITHOUT stopping other audio services
 # and WITHOUT writing /run/cmsp_active (so the Web UI stays on the normal dashboard).
 #
+# RT Dual-Core Audio Isolation:
+#   - Forces --mmap true --mlockall true --cpu_core 1 --rt_priority 85 unless overridden
+#   - Launches parent/TCP/UDP network threads pinned to Core 0 (taskset 0x1) while the
+#     ALSA MMAP playback thread runs isolated on Core 1 (SCHED_FIFO 85)
+#   - Isolates eth0 (Core 0) vs ehci_hcd USB DAC (Core 1) IRQs
+#
 
 ### BEGIN INIT INFO
 # Provides:          cmt
@@ -11,13 +17,14 @@
 # Required-Stop:     $network
 # Default-Start:     S
 # Default-Stop:      0 1 6
-# Short-Description: CelMusper Transport (independent mode)
+# Short-Description: CelMusper Transport (independent RT-tuned mode)
 ### END INIT INFO
 
 source "/celmusper/sbin/utils/config_utils.sh" 2>/dev/null || true
 source "/celmusper/sbin/utils/platform_utils.sh" 2>/dev/null || true
 
 DAEMON=/celmusper/bin/celmusper-transport
+RT_TUNE=/celmusper/sbin/utils/rt_audio_tune.sh
 PIDFILE=/run/celmusper_transport.pid
 CTL_PORT=5700
 NAME=cmt
@@ -49,26 +56,49 @@ case "$1" in
         MMAP=$(get_celcast_value "audio" "mmap" 2>/dev/null)
         REALTIME=$(get_celcast_value "audio" "realtime" 2>/dev/null)
         RT_PRIO=$(get_celcast_value "audio" "rt_priority" 2>/dev/null)
-        MLOCK=$(get_celcast_value "audio" "mlockall" 2>/dev/null)
         CPU_CORE=$(get_model_value "play_cpu_core" 2>/dev/null)
 
+        # Real-time audio isolation on dual-core DAC boards:
+        #   - Force --mlockall true for tiny ~11 MB cmt daemon (celcast.conf sets false for heavy celcast)
+        #   - On multi-core boards, ignore stock play_cpu_core=0 so audio runs isolated on Core 1 (matching rt_audio_tune.sh)
+        [ -z "$MMAP" ]     && MMAP="true"
+        MLOCK="true"
+        [ -z "$REALTIME" ] && REALTIME="true"
+        [ -z "$RT_PRIO" ]  && RT_PRIO="85"
+        if [ -z "$CPU_CORE" ] || [ "$CPU_CORE" = "0" ]; then
+            if [ "$(nproc 2>/dev/null || echo 1)" -ge 2 ]; then
+                CPU_CORE="1"
+            else
+                CPU_CORE="0"
+            fi
+        fi
+
         ARGS=(--device-uuid "$uuid" --daemon --ctl-port "$CTL_PORT" --pidfile "$PIDFILE" --transport-name "$tname")
-        [ -n "$MMAP" ]     && ARGS+=(--mmap "$MMAP")
-        [ -n "$MLOCK" ]    && ARGS+=(--mlockall "$MLOCK")
-        [ -n "$CPU_CORE" ] && ARGS+=(--cpu_core "$CPU_CORE")
+        ARGS+=(--mmap "$MMAP" --mlockall "$MLOCK" --cpu_core "$CPU_CORE")
         if [ "$REALTIME" = "true" ] || [ "$REALTIME" = "1" ] || [ "$REALTIME" = "yes" ]; then
             [ -n "$RT_PRIO" ] && ARGS+=(--rt_priority "$RT_PRIO")
         fi
 
+        # Keep kernel UDP udp_mem ceiling >= celmusper-transport's SO_RCVBUFFORCE (70 MB) so
+        # high-rate 384k/768k/DSD256/512 streams never suffer kernel sk_drops (allocates 0 RAM while idle).
         sysctl -w net.ipv4.udp_mem="65536 87381 131072" net.core.rmem_max=73400320 >/dev/null 2>&1 || true
 
+        [ -x "$RT_TUNE" ] && "$RT_TUNE" irqs >/dev/null 2>&1 || true
+
         printf "Starting %s: " "$NAME"
-        "$DAEMON" "${ARGS[@]}" > /var/log/celmusper-transport.log 2>&1 < /dev/null
+        if command -v taskset >/dev/null 2>&1 && [ "$(nproc 2>/dev/null || echo 1)" -ge 2 ]; then
+            # Pin parent/TCP/UDP network threads to Core 0; --cpu_core 1 places ALSA MMAP thread on Core 1
+            taskset 0x1 "$DAEMON" "${ARGS[@]}" > /var/log/celmusper-transport.log 2>&1 < /dev/null
+        else
+            "$DAEMON" "${ARGS[@]}" > /var/log/celmusper-transport.log 2>&1 < /dev/null
+        fi
         for _ in 1 2 3 4 5; do
             is_running && break
             sleep 0.1
         done
         if is_running; then
+            pid=$(cat "$PIDFILE" 2>/dev/null || true)
+            [ -x "$RT_TUNE" ] && [ -n "$pid" ] && "$RT_TUNE" cmt "$pid" >/dev/null 2>&1 || true
             echo "OK"
             exit 0
         else

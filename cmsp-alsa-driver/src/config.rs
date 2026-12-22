@@ -11,6 +11,9 @@ pub const DEFAULT_CONFIG_PATHS: &[&str] = &[
 ];
 
 pub const VALID_PAYLOAD_SIZES: &[usize] = &[96, 192, 288, 360, 720, 1440];
+/// Exact `report_interval_ms` values accepted by `celmusper-transport` (`5 | 10 | 20 | 50` ms;
+/// any other value is rejected with `audio_setting_ack: invalid_report_interval`).
+pub const VALID_REPORT_INTERVALS_MS: &[u32] = &[5, 10, 20, 50];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -98,8 +101,10 @@ impl DriverConfig {
         if cfg.period_size != 0 {
             cfg.period_size = cfg.period_size.clamp(64, 16384);
         }
-        // celmusper-transport v1.3.14 rejects report_interval_ms >= 100 with invalid_report_interval
-        cfg.report_interval_ms = cfg.report_interval_ms.clamp(20, 50);
+        // celmusper-transport strictly accepts only {5, 10, 20, 50} ms (else invalid_report_interval)
+        if !VALID_REPORT_INTERVALS_MS.contains(&cfg.report_interval_ms) {
+            cfg.report_interval_ms = 50;
+        }
         if !VALID_PAYLOAD_SIZES.contains(&cfg.payload_size) {
             cfg.payload_size = 1440;
         }

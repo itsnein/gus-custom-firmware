@@ -166,7 +166,8 @@ def patch_celmusperos_conf_default(raw: bytes) -> bytes:
             anchor
             + "\n\n# Scream ALSA receiver (0=off, 1=on)\nscream=0"
             + "\n\n# OAAT / Tune Bridge endpoint (0=off, 1=on)\noaat=0"
-            + "\n\n# Virtual ALSA host drivers loaded with Roon Server (0=off, 1=on)\nroon_oaat_driver=1\nroon_cmsp_driver=1",
+            + "\n\n# Virtual ALSA host drivers loaded with Roon Server (0=off, 1=on)\nroon_oaat_driver=1\nroon_cmsp_driver=1"
+            + "\n\n# RAAT wire FLAC compression for remote endpoints (1=FLAC default, 0=Uncompressed Raw PCM)\nroon_raat_flac=1",
             1,
         )
     return text.encode("utf-8")
@@ -252,8 +253,85 @@ def patch_celmusper_init(raw: bytes) -> bytes:
     return text.replace(anchor, inject, 1).encode("utf-8")
 
 
+def patch_s26_cmt_script(raw: bytes) -> bytes:
+    """Apply RT audio endpoint tuning (MMAP, mlockall, Core 0 network vs play_cpu_core audio + IRQ split)
+    to S26's CelMusper Transport (CMSP receiver) init/start scripts while preserving x86_64 --no_wait."""
+    text = raw.decode("utf-8")
+
+    # 1. Default MMAP & MLOCK to true when unset in celcast.conf, and default CPU_CORE to highest core
+    #    only if model.conf play_cpu_core is absent.
+    args_anchor = '    [ -n "$MMAP" ]     && ARGS+=(--mmap "$MMAP")'
+    args_anchor_top = '[ -n "$MMAP" ]     && ARGS+=(--mmap "$MMAP")'
+    if args_anchor in text:
+        inject = (
+            '    [ -z "$MMAP" ]  && MMAP="true"\n'
+            '    [ -z "$MLOCK" ] && MLOCK="true"\n'
+            '    if [ -z "$CPU_CORE" ] && [ "$(nproc 2>/dev/null || echo 1)" -ge 2 ]; then\n'
+            '        CPU_CORE=$(( $(nproc 2>/dev/null || echo 2) - 1 ))\n'
+            '    fi\n'
+            + args_anchor
+        )
+        text = text.replace(args_anchor, inject, 1)
+    elif args_anchor_top in text:
+        inject = (
+            '[ -z "$MMAP" ]  && MMAP="true"\n'
+            '[ -z "$MLOCK" ] && MLOCK="true"\n'
+            'if [ -z "$CPU_CORE" ] && [ "$(nproc 2>/dev/null || echo 1)" -ge 2 ]; then\n'
+            '    CPU_CORE=$(( $(nproc 2>/dev/null || echo 2) - 1 ))\n'
+            'fi\n'
+            + args_anchor_top
+        )
+        text = text.replace(args_anchor_top, inject, 1)
+    else:
+        raise RuntimeError("Could not locate MMAP args block in S26 CMT script")
+
+    # 2. Isolate NIC IRQs on Core 0 and USB/I2S audio IRQs on play_cpu_core, launch parent/network
+    #    threads pinned to Core 0 (taskset 0x1) while --cpu_core places ALSA MMAP on play_cpu_core.
+    launch_init = '    "$TRANSPORT_BIN" "${ARGS[@]}" > "$LOGFILE" 2>&1 < /dev/null'
+    launch_start = '"$TRANSPORT_BIN" "${ARGS[@]}" > /var/log/celmusper-transport.log 2>&1 < /dev/null'
+    if launch_init in text:
+        repl = (
+            '    [ -x /celmusper/sbin/utils/rt_audio_tune.sh ] && /celmusper/sbin/utils/rt_audio_tune.sh irqs >/dev/null 2>&1 || true\n'
+            '    if command -v taskset >/dev/null 2>&1 && [ "$(nproc 2>/dev/null || echo 1)" -ge 2 ]; then\n'
+            '        taskset 0x1 "$TRANSPORT_BIN" "${ARGS[@]}" > "$LOGFILE" 2>&1 < /dev/null\n'
+            '    else\n'
+            '        "$TRANSPORT_BIN" "${ARGS[@]}" > "$LOGFILE" 2>&1 < /dev/null\n'
+            '    fi\n'
+            '    _cmt_rc=$?\n'
+            '    if [ "$_cmt_rc" -eq 0 ] && [ -x /celmusper/sbin/utils/rt_audio_tune.sh ]; then\n'
+            '        sleep 0.1\n'
+            '        _cmt_pid=$(cat "$PIDFILE" 2>/dev/null || true)\n'
+            '        [ -n "$_cmt_pid" ] && /celmusper/sbin/utils/rt_audio_tune.sh cmt "$_cmt_pid" >/dev/null 2>&1 || true\n'
+            '    fi\n'
+            '    return $_cmt_rc'
+        )
+        text = text.replace(launch_init + "\n    return $?", repl, 1)
+    elif launch_start in text:
+        repl = (
+            '[ -x /celmusper/sbin/utils/rt_audio_tune.sh ] && /celmusper/sbin/utils/rt_audio_tune.sh irqs >/dev/null 2>&1 || true\n'
+            'if command -v taskset >/dev/null 2>&1 && [ "$(nproc 2>/dev/null || echo 1)" -ge 2 ]; then\n'
+            '    taskset 0x1 "$TRANSPORT_BIN" "${ARGS[@]}" > /var/log/celmusper-transport.log 2>&1 < /dev/null\n'
+            'else\n'
+            '    "$TRANSPORT_BIN" "${ARGS[@]}" > /var/log/celmusper-transport.log 2>&1 < /dev/null\n'
+            'fi'
+        )
+        text = text.replace(launch_start, repl, 1)
+        pid_anchor = '[ -f "$PIDFILE" ] && TRANSPORT_PID=$(cat "$PIDFILE" 2>/dev/null)'
+        if pid_anchor in text:
+            text = text.replace(
+                pid_anchor,
+                pid_anchor
+                + '\n[ -x /celmusper/sbin/utils/rt_audio_tune.sh ] && [ -f "$PIDFILE" ] && /celmusper/sbin/utils/rt_audio_tune.sh cmt "$TRANSPORT_PID" >/dev/null 2>&1 || true',
+                1,
+            )
+    else:
+        raise RuntimeError("Could not locate celmusper-transport launch line in S26 CMT script")
+
+    return text.encode("utf-8")
+
+
 def patch_roonserver_init(raw: bytes) -> bytes:
-    """Conditionally load CMSP v2 and/or OAAT virtual ALSA host drivers into Roon RAATServer."""
+    """Conditionally load CMSP v2 and/or OAAT virtual ALSA host drivers and optional RAAT raw PCM flag into Roon Server."""
     text = raw.decode("utf-8")
     anchor = "export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
     if anchor not in text:
@@ -261,7 +339,8 @@ def patch_roonserver_init(raw: bytes) -> bytes:
     inject = (
         anchor
         + "\n\n"
-        + "# Virtual ALSA host drivers for remote CMSP v2 and OAAT endpoints (configurable per driver)\n"
+        + '_ROON_EXTRA_ARGS=""\n'
+        + "# Virtual ALSA host drivers and RAAT wire format for Roon Server (configurable via celmusperos.conf)\n"
         + 'if [ "$1" = start ] || [ "$1" = restart ]; then\n'
         + "    _roon_drv_flag() {\n"
         + '        _k="$1"\n'
@@ -276,6 +355,10 @@ def patch_roonserver_init(raw: bytes) -> bytes:
         + "    }\n"
         + "    _EN_OAAT=$(_roon_drv_flag roon_oaat_driver)\n"
         + "    _EN_CMSP=$(_roon_drv_flag roon_cmsp_driver)\n"
+        + "    _EN_RAAT_FLAC=$(_roon_drv_flag roon_raat_flac)\n"
+        + '    if [ "$_EN_RAAT_FLAC" = "0" ]; then\n'
+        + '        _ROON_EXTRA_ARGS="-bit:roon.broker.raat_flac=false"\n'
+        + "    fi\n"
         + '    _CUSTOM_RAAT_PRELOAD=""\n'
         + '    if [ "$_EN_CMSP" = "1" ] && [ -f /usr/lib/alsa-lib/libasound_module_pcm_cmsp.so ]; then\n'
         + "        if [ -f /musicapps/celmusper/etc/cmsp_driver.toml ]; then\n"
@@ -294,22 +377,47 @@ def patch_roonserver_init(raw: bytes) -> bytes:
         + '        _CUSTOM_RAAT_PRELOAD="${_CUSTOM_RAAT_PRELOAD:+${_CUSTOM_RAAT_PRELOAD}:}/usr/lib/alsa-lib/libasound_module_pcm_oaat.so"\n'
         + "    fi\n"
         + '    [ -n "$_CUSTOM_RAAT_PRELOAD" ] && export LD_PRELOAD="${_CUSTOM_RAAT_PRELOAD}${LD_PRELOAD:+:$LD_PRELOAD}"\n'
-        + "    unset _CUSTOM_RAAT_PRELOAD _EN_OAAT _EN_CMSP\n"
+        + "    unset _CUSTOM_RAAT_PRELOAD _EN_OAAT _EN_CMSP _EN_RAAT_FLAC\n"
         + "fi"
     )
-    return text.replace(anchor, inject, 1).encode("utf-8")
+    text = text.replace(anchor, inject, 1)
+
+    launch_target = '    nohup "$DAEMON_EXECUTABLE" >>"$LOGFILE" 2>&1 &'
+    if launch_target not in text:
+        raise RuntimeError("Could not locate DAEMON_EXECUTABLE launch line in Roon init script")
+    text = text.replace(
+        launch_target,
+        '    nohup "$DAEMON_EXECUTABLE" $_ROON_EXTRA_ARGS >>"$LOGFILE" 2>&1 &',
+        1,
+    )
+    return text.encode("utf-8")
 
 
 def patch_install_sh(raw: bytes, rootfs_build: str, ota_build: str) -> bytes:
-    """Write rootfs_build to SERVER_BUILD_FILE before final Completed for 1-click official rollback."""
-    if rootfs_build == ota_build:
-        return raw
+    """Detach inherited CGI stdio (prevents 30s cgi-action2 timeout on slow links)
+    and write rootfs_build to SERVER_BUILD_FILE for 1-click official rollback."""
     text = raw.decode("utf-8")
-    anchor = 'log "==== install.sh completed'
-    inject = f'echo "{rootfs_build}" > "$SERVER_BUILD_FILE"\nsync\n{anchor}'
-    if anchor not in text:
-        raise RuntimeError("Could not locate install.sh completed log line in install.sh")
-    return text.replace(anchor, inject, 1).encode("utf-8")
+
+    # Stock firmware_upgrade.sh launches install.sh in background without closing stdout/stderr.
+    # Detach stdio immediately so cgi-action2 gets EOF in <0.1s even over slow Wi-Fi / Windows NAT.
+    url_anchor = 'BASE_URL="${BASE_URL%/}"'
+    if url_anchor not in text:
+        raise RuntimeError("Could not locate BASE_URL normalization line in install.sh")
+    if "exec </dev/null >/dev/null 2>&1" not in text:
+        text = text.replace(
+            url_anchor,
+            url_anchor + "\nexec </dev/null >/dev/null 2>&1",
+            1,
+        )
+
+    if rootfs_build != ota_build:
+        anchor = 'log "==== install.sh completed'
+        inject = f'echo "{rootfs_build}" > "$SERVER_BUILD_FILE"\nsync\n{anchor}'
+        if anchor not in text:
+            raise RuntimeError("Could not locate install.sh completed log line in install.sh")
+        text = text.replace(anchor, inject, 1)
+
+    return text.encode("utf-8")
 
 
 def stream_repack_rootfs(
@@ -387,7 +495,7 @@ def stream_repack_rootfs(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build custom S26 6.0.0 OTA firmware from source")
-    parser.add_argument("--build", default="2279", help="OTA server build number (default: 2279)")
+    parser.add_argument("--build", default="2280", help="OTA server build number (default: 2280)")
     parser.add_argument(
         "--rootfs-build",
         default="2272",
@@ -442,6 +550,9 @@ def main() -> int:
         "./celmusper/sbin/home/staticnetwork_switch.sh": patch_staticnetwork_switch,
         "./celmusper/sbin/startup/celmusper_start.sh": patch_celmusper_start,
         "./etc/init.d/celmusper": patch_celmusper_init,
+        "./etc/init.d/cmt": patch_s26_cmt_script,
+        "./celmusper/etc.default/init.d/cmt": patch_s26_cmt_script,
+        "./celmusper/sbin/transport/start.sh": patch_s26_cmt_script,
         "./etc/init.d/roonserver": patch_roonserver_init,
         "./etc/init.d/roonserverram": patch_roonserver_init,
     }
@@ -456,6 +567,7 @@ def main() -> int:
         ("./etc/alsa/conf.d/99-oaat-cmsp.conf", (OVERLAY_DIR / "etc/alsa/conf.d/99-oaat-cmsp.conf").read_bytes(), 0o644),
         ("./etc/init.d/scream", (OVERLAY_DIR / "etc/init.d/scream").read_bytes(), 0o755),
         ("./etc/init.d/oaat", (OVERLAY_DIR / "etc/init.d/oaat").read_bytes(), 0o755),
+        ("./celmusper/sbin/utils/rt_audio_tune.sh", (OVERLAY_DIR / "celmusper/sbin/utils/rt_audio_tune.sh").read_bytes(), 0o755),
         ("./celmusper/sbin/home/multiapp_ctl.sh", (OVERLAY_DIR / "celmusper/sbin/home/multiapp_ctl.sh").read_bytes(), 0o755),
         ("./celmusper/sbin/home/wired_mtu_ctl.sh", (OVERLAY_DIR / "celmusper/sbin/home/wired_mtu_ctl.sh").read_bytes(), 0o755),
         ("./celmusper/sbin/home/endpoint_extra_ctl.sh", (OVERLAY_DIR / "celmusper/sbin/home/endpoint_extra_ctl.sh").read_bytes(), 0o755),
@@ -491,8 +603,9 @@ def main() -> int:
 
     features = [
         "• Fixed CelMusper Player Native DSD Direct playback on USB / I2S DACs",
-        "• Built-in Roon Server virtual ALSA host drivers for remote OAAT and CMSP v2 endpoints (individually configurable in Roon settings)",
-        "• Separate independent toggles for all 9 services (including Scream and OAAT)",
+        "• Built-in Roon Server virtual ALSA host drivers for remote OAAT and CMSP v2 endpoints + Web UI toggle for Uncompressed Raw PCM RAAT streaming",
+        "• Added real-time core-affinity & IRQ isolation (Core 0 NIC vs dedicated audio core) for S26 OAAT & CelMusper Transport endpoints",
+        "• Separate independent toggles for all 9 services (including Scream and OAAT with bit-perfect hw:0,0 default)",
         "• Bundled open-source Scream (ALSA) and OAAT (Tune Bridge v0.2.9) with inline Web UI configuration",
         "• Enabled Qobuz Connect in CelCast Settings",
         "• Live no-reboot Roon Server Disk <-> RAM switching",
@@ -500,7 +613,7 @@ def main() -> int:
         "• Enabled services automatically persist and restart after reboot",
         "• Added Wired Ethernet MTU configuration under Network settings",
         "• Default Roon Bridge to Disk mode so updates survive reboots",
-        "• Fixed Static/DHCP switch starting stopped services",
+        "• Fixed OTA installer 30s CGI timeout on slow links / Windows Docker NAT and Static/DHCP switch starting stopped services",
         "• Easy rollback: check for updates from www.celaudio.com to restore official 6.0.0",
     ]
     note = f"{version_str}\n\n" + "\n".join(features) + "\n"

@@ -8,7 +8,7 @@
 #   {"op":"save_scream","device":"hw:0,0","mode":"multicast","group":"239.255.77.77","port":"4010","latency":"50","iface":"eno1"}
 #   {"op":"save_oaat","name":"Gustard S26","audio_device":"hw:CARD=Output,DEV=0","dsd":"0","port":"9740"}
 #   {"op":"get_roon_drivers"}
-#   {"op":"save_roon_drivers","oaat_driver":"1|0","cmsp_driver":"1|0"}
+#   {"op":"save_roon_drivers","oaat_driver":"1|0","cmsp_driver":"1|0","raat_flac":"1|0"}
 
 source "/celmusper/sbin/utils/platform_utils.sh"
 source "/celmusper/sbin/utils/json_utils.sh"
@@ -82,8 +82,10 @@ read_oaat_conf() {
 read_roon_drivers_state() {
     rd_oaat_en=$(get_celmusperos_value "roon_oaat_driver")
     rd_cmsp_en=$(get_celmusperos_value "roon_cmsp_driver")
+    rd_raat_flac=$(get_celmusperos_value "roon_raat_flac")
     [ "$rd_oaat_en" != "0" ] && rd_oaat_en="1"
     [ "$rd_cmsp_en" != "0" ] && rd_cmsp_en="1"
+    [ "$rd_raat_flac" != "0" ] && rd_raat_flac="1"
 
     rd_roon_running="false"
     if cel_is_active roonserver || cel_is_active roonserverram; then
@@ -92,6 +94,7 @@ read_roon_drivers_state() {
 
     rd_oaat_loaded="false"
     rd_cmsp_loaded="false"
+    rd_raat_flac_disabled="false"
     if [ "$rd_roon_running" = "true" ]; then
         local cfile pid cmd
         for cfile in /proc/[0-9]*/cmdline; do
@@ -107,6 +110,11 @@ read_roon_drivers_state() {
                     if grep -q "libasound_module_pcm_cmsp.so" "/proc/${pid}/maps" 2>/dev/null; then
                         rd_cmsp_loaded="true"
                     fi
+                    case "$cmd" in
+                        *"-bit:roon.broker.raat_flac=false"*)
+                            rd_raat_flac_disabled="true"
+                            ;;
+                    esac
                     ;;
             esac
         done
@@ -123,9 +131,11 @@ emit_roon_drivers() {
   "roon_drivers": {
     "oaat_enabled": "${rd_oaat_en}",
     "cmsp_enabled": "${rd_cmsp_en}",
+    "raat_flac_enabled": "${rd_raat_flac}",
     "roon_running": ${rd_roon_running},
     "oaat_loaded": ${rd_oaat_loaded},
-    "cmsp_loaded": ${rd_cmsp_loaded}
+    "cmsp_loaded": ${rd_cmsp_loaded},
+    "raat_flac_disabled_live": ${rd_raat_flac_disabled}
   }
 }
 EOF
@@ -340,11 +350,17 @@ EOF
     save_roon_drivers)
         n_oaat=$(sanitize_val "$(get_json_value "$JSON_INPUT" "oaat_driver")")
         n_cmsp=$(sanitize_val "$(get_json_value "$JSON_INPUT" "cmsp_driver")")
+        n_raat_flac=$(sanitize_val "$(get_json_value "$JSON_INPUT" "raat_flac")")
         [ "$n_oaat" != "0" ] && n_oaat="1"
         [ "$n_cmsp" != "0" ] && n_cmsp="1"
+        if [ -z "$n_raat_flac" ]; then
+            n_raat_flac=$(get_celmusperos_value "roon_raat_flac")
+        fi
+        [ "$n_raat_flac" != "0" ] && n_raat_flac="1"
 
         set_celmusperos_value "roon_oaat_driver" "$n_oaat"
         set_celmusperos_value "roon_cmsp_driver" "$n_cmsp"
+        set_celmusperos_value "roon_raat_flac" "$n_raat_flac"
         sync
 
         if cel_is_active roonserverram; then
@@ -354,7 +370,8 @@ EOF
                 read_roon_drivers_state
                 if [ "$rd_roon_running" = "true" ]; then
                     if { { [ "$n_oaat" = "1" ] && [ "$rd_oaat_loaded" = "true" ]; } || { [ "$n_oaat" = "0" ] && [ "$rd_oaat_loaded" = "false" ]; }; } && \
-                       { { [ "$n_cmsp" = "1" ] && [ "$rd_cmsp_loaded" = "true" ]; } || { [ "$n_cmsp" = "0" ] && [ "$rd_cmsp_loaded" = "false" ]; }; }; then
+                       { { [ "$n_cmsp" = "1" ] && [ "$rd_cmsp_loaded" = "true" ]; } || { [ "$n_cmsp" = "0" ] && [ "$rd_cmsp_loaded" = "false" ]; }; } && \
+                       { { [ "$n_raat_flac" = "0" ] && [ "$rd_raat_flac_disabled" = "true" ]; } || { [ "$n_raat_flac" = "1" ] && [ "$rd_raat_flac_disabled" = "false" ]; }; }; then
                         break
                     fi
                 fi
@@ -367,7 +384,8 @@ EOF
                 read_roon_drivers_state
                 if [ "$rd_roon_running" = "true" ]; then
                     if { { [ "$n_oaat" = "1" ] && [ "$rd_oaat_loaded" = "true" ]; } || { [ "$n_oaat" = "0" ] && [ "$rd_oaat_loaded" = "false" ]; }; } && \
-                       { { [ "$n_cmsp" = "1" ] && [ "$rd_cmsp_loaded" = "true" ]; } || { [ "$n_cmsp" = "0" ] && [ "$rd_cmsp_loaded" = "false" ]; }; }; then
+                       { { [ "$n_cmsp" = "1" ] && [ "$rd_cmsp_loaded" = "true" ]; } || { [ "$n_cmsp" = "0" ] && [ "$rd_cmsp_loaded" = "false" ]; }; } && \
+                       { { [ "$n_raat_flac" = "0" ] && [ "$rd_raat_flac_disabled" = "true" ]; } || { [ "$n_raat_flac" = "1" ] && [ "$rd_raat_flac_disabled" = "false" ]; }; }; then
                         break
                     fi
                 fi
