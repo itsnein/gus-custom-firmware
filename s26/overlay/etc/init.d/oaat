@@ -1,6 +1,7 @@
 #!/bin/bash
 #
-# SysV init script for OAAT (Open Audio Architecture Transport — tune-bridge endpoint)
+# SysV init script for OAAT (Open Audio Architecture Transport — RT-tuned tune-bridge endpoint)
+# Supports Gustard S26 acting as a dedicated OAAT endpoint (e.g. S26 #1 Roon Server -> S26 #2 I2S/USB -> DAC).
 #
 
 ### BEGIN INIT INFO
@@ -9,10 +10,13 @@
 # Required-Stop:     $network
 # Default-Start:     S
 # Default-Stop:      0 1 6
-# Short-Description: OAAT (tune-bridge) audio endpoint
+# Short-Description: OAAT (tune-bridge) audio endpoint (RT-tuned)
 ### END INIT INFO
 
+source "/celmusper/sbin/utils/config_utils.sh" 2>/dev/null || true
+
 DAEMON=/celmusper/bin/tune-bridge
+RT_TUNE=/celmusper/sbin/utils/rt_audio_tune.sh
 CONF=/musicapps/celmusper/etc/oaat.conf
 PIDFILE=/var/run/oaat.pid
 NAME=oaat
@@ -24,6 +28,7 @@ load_conf() {
     port="9740"
     pcm_max_rate="768000"
     pcm_max_bits="32"
+    buffer_ms="200"
 
     if [ -f "$CONF" ]; then
         while IFS='=' read -r k v; do
@@ -38,6 +43,7 @@ load_conf() {
                 port)         [ -n "$v" ] && port="$v" ;;
                 pcm_max_rate) [ -n "$v" ] && pcm_max_rate="$v" ;;
                 pcm_max_bits) [ -n "$v" ] && pcm_max_bits="$v" ;;
+                buffer_ms)    [ -n "$v" ] && buffer_ms="$v" ;;
             esac
         done < "$CONF"
     fi
@@ -51,8 +57,12 @@ case "$1" in
         fi
         [ -x "$DAEMON" ] || { echo "$NAME: missing $DAEMON"; exit 1; }
         load_conf
-        # Remap ALSA sysdefault:CARD=X -> hw:CARD=X,DEV=0 to bypass dmix 48 kHz resampling
+        # Remap ALSA sysdefault:CARD=X -> hw:CARD=X,DEV=0 and default empty ("Auto")
+        # to hw:0,0 so OAAT never falls back to ALSA dmix 48 kHz resampling.
         case "$audio_device" in
+            "")
+                audio_device="hw:0,0"
+                ;;
             sysdefault:CARD=*)
                 _oaat_card="${audio_device#sysdefault:CARD=}"
                 _oaat_card="${_oaat_card%%,*}"
@@ -67,11 +77,27 @@ pcm_max_rate = ${pcm_max_rate}
 pcm_max_bits = ${pcm_max_bits}
 channels_max = 2
 EOF
+        # Respect model.conf play_cpu_core (S26 isolcpus dedicated audio core) when present
+        audio_core=""
+        if type get_model_value >/dev/null 2>&1; then
+            audio_core=$(get_model_value "play_cpu_core" 2>/dev/null || true)
+        fi
+        if [ -n "$audio_core" ] && [ "$audio_core" != "0" ]; then
+            export OAAT_AUDIO_CPU_CORE="$audio_core"
+        fi
+        export OAAT_ALSA_BUFFER_MS="${buffer_ms}"
+
+        [ -x "$RT_TUNE" ] && "$RT_TUNE" irqs >/dev/null 2>&1 || true
+        sysctl -w net.core.rmem_max=73400320 >/dev/null 2>&1 || true
+
         ARGS=(endpoint -c "$RUNTIME_TOML" -n "$name" --port "$port" --no-web-ui)
         [ -n "$audio_device" ] && ARGS+=(--audio-device "$audio_device")
         [ "$dsd" = "1" ] && ARGS+=(--dsd)
         printf "Starting %s: " "$NAME"
         start-stop-daemon -S -b -m -p "$PIDFILE" -N -10 -x "$DAEMON" -- "${ARGS[@]}"
+        sleep 0.15
+        pid=$(cat "$PIDFILE" 2>/dev/null || true)
+        [ -x "$RT_TUNE" ] && [ -n "$pid" ] && "$RT_TUNE" oaat "$pid" >/dev/null 2>&1 || true
         echo "OK"
         ;;
     stop)

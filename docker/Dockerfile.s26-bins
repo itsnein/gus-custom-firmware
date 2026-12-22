@@ -12,7 +12,7 @@ FROM rust:bookworm AS builder
 ARG SCREAM_COMMIT=d789743c248b11d1df7e5ecc546b1bc60b90cd91
 ARG OAAT_TAG=v0.2.9
 ARG OAAT_DRIVER_REPO=https://github.com/itsnein/oaat-alsa-driver.git
-ARG OAAT_DRIVER_COMMIT=ea4e3d9d5311411743d0b88a82f44e703d0635de
+ARG OAAT_DRIVER_COMMIT=a399ab3a7abaf17f9aeebe96d3963ac898d169da
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential \
@@ -35,9 +35,11 @@ RUN git clone https://github.com/duncanthrax/scream.git scream \
     && strip scream \
     && install -Dm755 scream /out/scream
 
-# 2. Build OAAT Tune Bridge (v0.2.9)
+# 2. Build OAAT Tune Bridge (v0.2.9 + RT core-affinity/MMAP/mlockall patch, x86_64)
+COPY dac/patches/oaat-rt-affinity.patch /src/oaat-rt-affinity.patch
 RUN git clone --depth 1 --branch "${OAAT_TAG}" https://github.com/Tune-Audio/oaat.git oaat \
     && cd oaat \
+    && git apply /src/oaat-rt-affinity.patch \
     && cargo build --release --bin tune-bridge \
     && strip target/release/tune-bridge \
     && install -Dm755 target/release/tune-bridge /out/tune-bridge

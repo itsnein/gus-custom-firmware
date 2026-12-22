@@ -667,7 +667,7 @@
   }
 
   let roonDrvState = null;
-  let roonDrvDraft = { oaat: true, cmsp: true };
+  let roonDrvDraft = { oaat: true, cmsp: true, raatFlac: true };
   let roonDrvBusy = false;
   let roonDrvMsg = "";
   let roonDrvErr = false;
@@ -676,7 +676,12 @@
     if (!roonDrvState) return false;
     const savedOaat = roonDrvState.oaat_enabled !== "0";
     const savedCmsp = roonDrvState.cmsp_enabled !== "0";
-    return roonDrvDraft.oaat !== savedOaat || roonDrvDraft.cmsp !== savedCmsp;
+    const savedRaatFlac = roonDrvState.raat_flac_enabled !== "0";
+    return (
+      roonDrvDraft.oaat !== savedOaat ||
+      roonDrvDraft.cmsp !== savedCmsp ||
+      roonDrvDraft.raatFlac !== savedRaatFlac
+    );
   }
 
   function buildDriverBadge(loaded, savedEnabled, roonRunning) {
@@ -690,6 +695,17 @@
       : `<span class="cm-badge">Disabled</span>`;
   }
 
+  function buildRaatFlacBadge(disabledLive, savedEnabled, roonRunning) {
+    if (roonRunning) {
+      return disabledLive
+        ? `<span class="cm-badge running">Raw PCM Active</span>`
+        : `<span class="cm-badge">FLAC Active</span>`;
+    }
+    return savedEnabled
+      ? `<span class="cm-badge">FLAC on Start</span>`
+      : `<span class="cm-badge">Raw PCM on Start</span>`;
+  }
+
   function renderRoonDriversPanel() {
     const panel = document.getElementById(ROON_DRIVERS_PANEL_ID);
     if (!panel) return;
@@ -697,8 +713,10 @@
     const roonRunning = !!(roonDrvState && roonDrvState.roon_running);
     const savedOaat = roonDrvState ? roonDrvState.oaat_enabled !== "0" : true;
     const savedCmsp = roonDrvState ? roonDrvState.cmsp_enabled !== "0" : true;
+    const savedRaatFlac = roonDrvState ? roonDrvState.raat_flac_enabled !== "0" : true;
     const oaatLoaded = !!(roonDrvState && roonDrvState.oaat_loaded);
     const cmspLoaded = !!(roonDrvState && roonDrvState.cmsp_loaded);
+    const raatFlacDisabledLive = !!(roonDrvState && roonDrvState.raat_flac_disabled_live);
     const dirty = isRoonDrvDirty();
 
     const roonBadge = roonDrvState
@@ -715,13 +733,13 @@
 
     panel.innerHTML = `
       <div class="cm-header">
-        <div class="cm-title">Virtual ALSA Network Drivers ${roonBadge}</div>
+        <div class="cm-title">Roon Server Transport &amp; Drivers ${roonBadge}</div>
         <div class="cm-actions">
           <button type="button" class="cm-btn" id="cm-rdrv-refresh" ${roonDrvBusy ? "disabled" : ""}>Refresh</button>
         </div>
       </div>
       <div class="cm-subtitle">
-        Choose which network transport host drivers start with Roon Server (none, either one, or both). Discovered endpoints appear in Roon Audio only while online.
+        Choose which virtual ALSA host drivers start with Roon Server and whether remote RAAT endpoints use FLAC wire compression or raw uncompressed PCM.
       </div>
       <div class="cm-list">
         <div class="cm-card ${roonDrvDraft.oaat ? "is-active" : ""}">
@@ -764,6 +782,26 @@
             ></button>
           </div>
         </div>
+        <div class="cm-card ${!roonDrvDraft.raatFlac ? "is-active" : ""}">
+          <div class="cm-card-info">
+            <div class="cm-card-name">
+              RAAT Wire FLAC Compression
+              ${roonDrvState ? buildRaatFlacBadge(raatFlacDisabledLive, savedRaatFlac, roonRunning) : ""}
+            </div>
+            <div class="cm-card-desc">ON (Roon default): compress remote RAAT PCM streams with FLAC. OFF: pass <code>-bit:roon.broker.raat_flac=false</code> so Roon Server sends raw uncompressed PCM to remote RAAT endpoints</div>
+          </div>
+          <div class="cm-card-right">
+            <button
+              type="button"
+              role="switch"
+              aria-checked="${roonDrvDraft.raatFlac ? "true" : "false"}"
+              aria-label="Toggle RAAT Wire FLAC Compression for Roon Server"
+              class="cm-toggle ${roonDrvDraft.raatFlac ? "checked" : ""}"
+              id="cm-rdrv-raat-flac"
+              ${roonDrvBusy || !roonDrvState ? "disabled" : ""}
+            ></button>
+          </div>
+        </div>
       </div>
       <div class="cm-rdrv-footer">
         <button type="button" class="cm-btn-primary" id="cm-rdrv-save" ${roonDrvBusy || !roonDrvState ? "disabled" : ""}>${applyLabel}</button>
@@ -791,6 +829,16 @@
       });
     }
 
+    const raatFlacBtn = panel.querySelector("#cm-rdrv-raat-flac");
+    if (raatFlacBtn) {
+      raatFlacBtn.addEventListener("click", () => {
+        roonDrvDraft.raatFlac = !roonDrvDraft.raatFlac;
+        roonDrvErr = false;
+        roonDrvMsg = "";
+        renderRoonDriversPanel();
+      });
+    }
+
     const refreshBtn = panel.querySelector("#cm-rdrv-refresh");
     if (refreshBtn) {
       refreshBtn.addEventListener("click", () => initRoonDriversPanel());
@@ -803,18 +851,20 @@
         roonDrvErr = false;
         roonDrvMsg = roonRunning
           ? "Saving and restarting Roon Server..."
-          : "Saving driver settings...";
+          : "Saving settings...";
         renderRoonDriversPanel();
         try {
           const data = await callExtraApi({
             op: "save_roon_drivers",
             oaat_driver: roonDrvDraft.oaat ? "1" : "0",
-            cmsp_driver: roonDrvDraft.cmsp ? "1" : "0"
+            cmsp_driver: roonDrvDraft.cmsp ? "1" : "0",
+            raat_flac: roonDrvDraft.raatFlac ? "1" : "0"
           });
           if (data && data.roon_drivers) {
             roonDrvState = data.roon_drivers;
             roonDrvDraft.oaat = roonDrvState.oaat_enabled !== "0";
             roonDrvDraft.cmsp = roonDrvState.cmsp_enabled !== "0";
+            roonDrvDraft.raatFlac = roonDrvState.raat_flac_enabled !== "0";
           }
           roonDrvErr = !(data && data.success);
           roonDrvMsg = (data && data.message) || "Saved";
@@ -832,7 +882,7 @@
   async function initRoonDriversPanel() {
     roonDrvBusy = true;
     roonDrvErr = false;
-    roonDrvMsg = "Loading driver status...";
+    roonDrvMsg = "Loading settings...";
     renderRoonDriversPanel();
     try {
       const data = await callExtraApi({ op: "get_roon_drivers" });
@@ -840,10 +890,11 @@
         roonDrvState = data.roon_drivers;
         roonDrvDraft.oaat = roonDrvState.oaat_enabled !== "0";
         roonDrvDraft.cmsp = roonDrvState.cmsp_enabled !== "0";
+        roonDrvDraft.raatFlac = roonDrvState.raat_flac_enabled !== "0";
         roonDrvMsg = "";
       } else {
         roonDrvErr = true;
-        roonDrvMsg = (data && data.message) || "Failed to load driver settings";
+        roonDrvMsg = (data && data.message) || "Failed to load settings";
       }
     } catch (err) {
       roonDrvErr = true;

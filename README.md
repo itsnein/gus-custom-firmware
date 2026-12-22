@@ -38,10 +38,11 @@ gus-custom-firmware/
 
 ## What's Included
 
-### S26 (`s26/`, based on official 6.0.0 build `2273` → custom `2279`)
+### S26 (`s26/`, based on official 6.0.0 build `2273` → custom `2280`)
 - **CelMusper Player Native DSD Direct fix** (`s26/src/fix_stream0_dsd.c` → `libfix_stream0_dsd.so`) — fixes DSD Direct (Native) playback on USB / I2S DACs where Linux prints `Format: SPECIAL DSD_U32_BE` in `/proc/asound/cardN/stream0`.
-- **Built-in Roon Server virtual ALSA drivers for OAAT & CMSP v2** — compiled from source (`itsnein/oaat-alsa-driver` from Git + in-repo `cmsp-alsa-driver/`), allowing Roon to stream bit-perfect PCM (up to 768 kHz) and Native DSD (up to DSD512) directly to remote OAAT and CMSP v2 (`celmusper-transport`) endpoints. Individually configurable under Roon Server settings (`/celmusperos/apps/roon`: start Roon with neither, either one, or both drivers); discovered endpoints appear dynamically via mDNS when online and hide automatically when offline.
-- **Independent toggles for all 9 services** (including bundled **Scream** ALSA receiver and **OAAT / Tune Bridge v0.2.9**) with expandable inline `>` Web UI configuration drawers.
+- **Built-in Roon Server virtual ALSA drivers for OAAT & CMSP v2 + Uncompressed RAAT toggle** — compiled from source (`itsnein/oaat-alsa-driver` from Git + in-repo `cmsp-alsa-driver/`), allowing Roon to stream bit-perfect PCM (up to 768 kHz) and Native DSD (up to DSD512) directly to remote OAAT and CMSP v2 (`celmusper-transport`) endpoints. Individually configurable under Roon Server settings (`/celmusperos/apps/roon`), alongside a **RAAT Wire FLAC / Uncompressed Raw PCM** toggle (`-bit:roon.broker.raat_flac=false`); discovered endpoints appear dynamically via mDNS when online and hide automatically when offline.
+- **Real-time core-affinity & IRQ isolation for S26 endpoints** (`rt_audio_tune.sh` + patched `tune-bridge` v0.2.9 + `cmt` tuning) — splits NIC IRQs onto Core 0 and USB/I2S audio IRQs + `SCHED_FIFO` ALSA MMAP playback onto the dedicated audio core when using S26 as an OAAT or CMSP endpoint.
+- **Independent toggles for all 9 services** (including bundled **Scream** ALSA receiver and **OAAT / Tune Bridge v0.2.9** with bit-perfect `hw:0,0` default) with expandable inline `>` Web UI configuration drawers.
 - **Qobuz Connect** enabled in CelCast Settings.
 - **Live no-reboot Roon Server Disk ↔ RAM switching** (copies/frees `/celmusper/RoonServer` with tmpfs space checks and restarts Roon automatically).
 - **Direct access to settings sub-pages** regardless of active service.
@@ -50,11 +51,12 @@ gus-custom-firmware/
 - **Static/DHCP network switch fix** (no longer starts stopped services on IP change).
 - **1-Click Official Rollback** (inner rootfs build `2272 < 2273`).
 
-### ARMv7 DAC Bridges (`dac/`, based on official 5.1.0 build `2267` → custom `2270`)
+### ARMv7 DAC Bridges (`dac/`, based on official 5.1.0 build `2267` → custom `2271`)
 Supports **R30** *(live-verified)*, **X30**, **R26II**, **X26III**, **DR70**, and **DR80** (all 6 share byte-for-byte identical official 5.1.0 rootfs):
-- **Independent toggles for all 7 receivers** including bundled **Scream**, **OAAT (`tune-bridge` v0.2.9)**, and **Squeezelite** (LMS / Lyrion / Daphile, ALSA + DSD + static FLAC/Vorbis/MAD codecs) with inline Web UI settings.
+- **Independent toggles for all 7 receivers** including bundled **Scream**, **OAAT (`tune-bridge` v0.2.9, bit-perfect `hw:0,0` default)**, and **Squeezelite** (LMS / Lyrion / Daphile, ALSA + DSD + static FLAC/Vorbis/MAD codecs) with inline Web UI settings.
+- **Real-time dual-core audio & IRQ isolation** (`rt_audio_tune.sh` + `oaat-rt-affinity.patch` + `cmt` tuning) — isolates `eth0` interrupts on Core 0 and USB/I2S DAC interrupts (`SCHED_FIFO 90`) + `mlockall` / ALSA `MMAP` playback (`SCHED_FIFO 85`) on Core 1.
 - **CelMusper Transport (CMT) as a normal independent toggle** — no longer stops other receivers or hijacks the Web UI into a full-screen takeover.
-- **Roon Bridge 2.x (.NET 8 + RAAT) startup & low-RAM freeze fix** (`dac/src/raat_memfix.c` → `libraat_memfix.so` + `.NET 8` / `glibc` memory caps in `/etc/init.d/roonbridge` — fixes `libraatmanager.so`'s untracked Lua C packet-buffer growth that otherwise exhausts 256 MB RAM after ~8–10 minutes of streaming) + installed Roon Bridge version badge on the home screen.
+- **Roon Bridge 2.x (.NET 8 + RAAT) startup, memory-exhaustion fix & Raw PCM mode UI** (`dac/src/raat_memfix.c` → `libraat_memfix.so` + `.NET 8` / `glibc` memory caps in `/etc/init.d/roonbridge`) — selectable in the Web UI between **Memory Fix**, **Memory Fix + Uncompressed Raw PCM** (`RAAT_DISABLE_WIRE_FLAC=1`), and **Stock**, plus installed Roon Bridge version badge on the home screen.
 - **CelCast Streaming Volume Mode UI** (defaults to `Fixed` for bit-perfect PCM & Native DSD).
 - **Wired Ethernet MTU setting (`eth0`)** under System Settings → Network.
 - **Static/DHCP network switch fix**.
@@ -88,8 +90,8 @@ cd gus-custom-firmware
 This automatically:
 1. Compiles `scream`, `tune-bridge` (`v0.2.9`), `libasound_module_pcm_oaat.so` (cloned from `itsnein/oaat-alsa-driver`), `libasound_module_pcm_cmsp.so` (from `cmsp-alsa-driver/`), and `libfix_stream0_dsd.so` (from `s26/src/fix_stream0_dsd.c`) for `x86_64` Linux inside Docker.
 2. Downloads official stock `6.0.0` (`build 2273`) and verifies its pinned SHA-512 checksums.
-3. Applies our text patches & overlays into `dist/s26-custom-build2279/firmware/S26/`.
-4. Generates a byte-for-byte audit report at `dist/s26-custom-build2279/diff_report.html`.
+3. Applies our text patches & overlays into `dist/s26-custom-build2280/firmware/S26/`.
+4. Generates a byte-for-byte audit report at `dist/s26-custom-build2280/diff_report.html`.
 
 ### Build for ARMv7 DACs (Example: R30 — also covers X30, R26II, X26III, DR70, DR80)
 ```bash
@@ -98,8 +100,8 @@ This automatically:
 This automatically:
 1. Cross-compiles `scream`, `squeezelite`, `tune-bridge` (`v0.2.9`), and `libraat_memfix.so` (from `dac/src/raat_memfix.c`) for `armv7hf` Linux inside Docker.
 2. Downloads official stock `5.1.0` (`build 2267`) and verifies its pinned SHA-512 checksums.
-3. Builds both `firmware/GDAC` (R30 / X30 / R26II / X26III / DR80, inner build `2266`) and `firmware/DR70` (inner build `999`) inside a clean Linux SquashFS container into `dist/dac-custom-build2270/`.
-4. Generates a byte-for-byte audit report at `dist/dac-custom-build2270/diff_report.html`.
+3. Builds both `firmware/GDAC` (R30 / X30 / R26II / X26III / DR80, inner build `2266`) and `firmware/DR70` (inner build `999`) inside a clean Linux SquashFS container into `dist/dac-custom-build2271/`.
+4. Generates a byte-for-byte audit report at `dist/dac-custom-build2271/diff_report.html`.
 
 ### Build Both & Optional Flags
 ```bash
@@ -123,7 +125,7 @@ This automatically:
 
 1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
    ```bash
-   cd dist/s26-custom-build2279
+   cd dist/s26-custom-build2280
    ```
    - **macOS / Linux:**
      ```bash
@@ -131,12 +133,13 @@ This automatically:
      ```
    - **Windows (PowerShell):**
      ```powershell
-     $env:OTA_HOST_IP="192.168.1.50"; docker compose up -d
+     $env:OTA_HOST_IP="192.168.1.50"; $env:DEVICE_IP="<S26_IP>"; docker compose up -d
      ```
+     *(On Windows, use `curl.exe` instead of PowerShell's `curl` alias to see plain text, and allow inbound ports `53` UDP/TCP and `80` TCP with `-Profile Any` in Windows Firewall if blocked.)*
    Quick sanity check:
    ```bash
    curl "http://localhost/firmware/S26/build?selftest=1"
-   # Expected output: 2279
+   # Expected output: 2280 (on Windows PowerShell use: curl.exe)
    ```
 
 2. **Point S26's temporary DNS to your PC/Mac:**
@@ -145,7 +148,7 @@ This automatically:
 
 3. **Run the upgrade in the S26 Web UI:**
    - Go to **System Upgrade → Check for Update**.
-   - Confirm it shows **`6.0.0-custom-public (build 2279)`** and review the release notes.
+   - Confirm it shows **`6.0.0-custom-public (build 2280)`** and review the release notes.
    - Click **Upgrade** → wait for **Upgrade Complete** → click **Reboot**.
 
 4. **Stop Docker:**
@@ -159,7 +162,7 @@ This automatically:
 
 1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
    ```bash
-   cd dist/dac-custom-build2270
+   cd dist/dac-custom-build2271
    ```
    - **macOS / Linux:**
      ```bash
@@ -172,7 +175,7 @@ This automatically:
    Quick sanity check (works for `R30`, `X30`, `R26II`, `X26III`, `DR70`, `DR80`):
    ```bash
    curl "http://localhost/firmware/R30/build?selftest=1"
-   # Expected output: 2270
+   # Expected output: 2271
    ```
 
 2. **Point R30's temporary DNS to your PC/Mac:**
@@ -181,7 +184,7 @@ This automatically:
 
 3. **Run the upgrade in the R30 Web UI:**
    - Go to **System Settings → System → System Upgrade → Check for Update**.
-   - Confirm it shows **`5.1.0-custom-public (build 2270)`**.
+   - Confirm it shows **`5.1.0-custom-public (build 2271)`**.
    - Click **Upgrade** → wait for **Completed** → click **Reboot**.
 
 4. **Stop Docker:**

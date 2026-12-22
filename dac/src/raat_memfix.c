@@ -1,6 +1,7 @@
 /*
  * raat_memfix.c — Minimal LD_PRELOAD shim fixing RAATServer's untracked Lua C
- * buffer memory growth on 256 MB ARMv7 DAC boards (R30 / X30 / R26II / X26III / DR70 / DR80).
+ * buffer memory growth on 256 MB ARMv7 DAC boards (R30 / X30 / R26II / X26III / DR70 / DR80),
+ * with optional wire FLAC disabling (RAAT_DISABLE_WIRE_FLAC=1) for raw uncompressed PCM.
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -23,6 +24,13 @@
  *   Tracks external C bytes allocated via lua_alloc() in a lock-free thread-local
  *   counter and feeds them into lua_gc(L, LUA_GCSTEP, kb) at the next official
  *   GC-safe entry point (lua_newuserdata), never touching the real-time ALSA thread.
+ *
+ * Optional Raw PCM Wire Mode (RAAT_DISABLE_WIRE_FLAC=1):
+ *   Interposes libraatmanager.so's PLT call to RAAT__codec_get_supported().
+ *   When RAAT_DISABLE_WIRE_FLAC=1, returns an empty codec list (*out_count = 0),
+ *   causing RAAT__script_init_codec() to populate an empty raat.codecs table so
+ *   Roon Server negotiates raw uncompressed PCM (COMMAND_DATA 0x00) instead of
+ *   FLAC-on-the-wire. When unset or 0, forwards directly to the real function.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -30,6 +38,7 @@
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 /* Stable Lua 5.1 / 5.2 / 5.3 lua_gc opcodes */
 #define RAAT_LUA_GCSTEP       5
@@ -45,11 +54,13 @@ typedef void *(*fn_luaL_newstate_t)(void);
 typedef void *(*fn_lua_alloc_t)(void *, void *, size_t, size_t);
 typedef void *(*fn_lua_newuserdata_t)(void *, size_t);
 typedef int   (*fn_lua_gc_t)(void *, int, int);
+typedef void  (*fn_codec_get_supported_t)(const char ***, size_t *);
 
-static fn_luaL_newstate_t   real_luaL_newstate   = NULL;
-static fn_lua_alloc_t       real_lua_alloc       = NULL;
-static fn_lua_newuserdata_t real_lua_newuserdata = NULL;
-static fn_lua_gc_t          real_lua_gc          = NULL;
+static fn_luaL_newstate_t       real_luaL_newstate       = NULL;
+static fn_lua_alloc_t           real_lua_alloc           = NULL;
+static fn_lua_newuserdata_t     real_lua_newuserdata     = NULL;
+static fn_lua_gc_t              real_lua_gc              = NULL;
+static fn_codec_get_supported_t real_codec_get_supported = NULL;
 
 static pthread_mutex_t init_lock = PTHREAD_MUTEX_INITIALIZER;
 static int syms_ready = 0;
@@ -61,6 +72,12 @@ static __thread int      tls_in_gc_step = 0;
 void *luaL_newstate(void);
 void *lua_alloc(void *L, void *ptr, size_t osize, size_t nsize);
 void *lua_newuserdata(void *L, size_t size);
+void  RAAT__codec_get_supported(const char ***out_codecs, size_t *out_count);
+
+static int wire_flac_disabled(void) {
+    const char *v = getenv("RAAT_DISABLE_WIRE_FLAC");
+    return v && (v[0] == '1' || v[0] == 'y' || v[0] == 'Y' || v[0] == 't' || v[0] == 'T');
+}
 
 static void resolve_syms_from_caller(const void *caller_addr) {
     if (__atomic_load_n(&syms_ready, __ATOMIC_ACQUIRE))
@@ -74,10 +91,11 @@ static void resolve_syms_from_caller(const void *caller_addr) {
             dso = dlopen(dli.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
         }
 
-        fn_luaL_newstate_t   fn_ns = dso ? (fn_luaL_newstate_t)dlsym(dso, "luaL_newstate")     : NULL;
-        fn_lua_alloc_t       fn_al = dso ? (fn_lua_alloc_t)dlsym(dso, "lua_alloc")             : NULL;
-        fn_lua_newuserdata_t fn_nu = dso ? (fn_lua_newuserdata_t)dlsym(dso, "lua_newuserdata") : NULL;
-        fn_lua_gc_t          fn_gc = dso ? (fn_lua_gc_t)dlsym(dso, "lua_gc")                   : NULL;
+        fn_luaL_newstate_t       fn_ns = dso ? (fn_luaL_newstate_t)dlsym(dso, "luaL_newstate")                   : NULL;
+        fn_lua_alloc_t           fn_al = dso ? (fn_lua_alloc_t)dlsym(dso, "lua_alloc")                           : NULL;
+        fn_lua_newuserdata_t     fn_nu = dso ? (fn_lua_newuserdata_t)dlsym(dso, "lua_newuserdata")               : NULL;
+        fn_lua_gc_t              fn_gc = dso ? (fn_lua_gc_t)dlsym(dso, "lua_gc")                                 : NULL;
+        fn_codec_get_supported_t fn_cg = dso ? (fn_codec_get_supported_t)dlsym(dso, "RAAT__codec_get_supported") : NULL;
 
         if (!fn_ns || fn_ns == &luaL_newstate)
             fn_ns = (fn_luaL_newstate_t)dlsym(RTLD_NEXT, "luaL_newstate");
@@ -87,11 +105,14 @@ static void resolve_syms_from_caller(const void *caller_addr) {
             fn_nu = (fn_lua_newuserdata_t)dlsym(RTLD_NEXT, "lua_newuserdata");
         if (!fn_gc)
             fn_gc = (fn_lua_gc_t)dlsym(RTLD_NEXT, "lua_gc");
+        if (!fn_cg || fn_cg == &RAAT__codec_get_supported)
+            fn_cg = (fn_codec_get_supported_t)dlsym(RTLD_NEXT, "RAAT__codec_get_supported");
 
-        if (fn_ns && fn_ns != &luaL_newstate)   real_luaL_newstate   = fn_ns;
-        if (fn_al && fn_al != &lua_alloc)       real_lua_alloc       = fn_al;
-        if (fn_nu && fn_nu != &lua_newuserdata) real_lua_newuserdata = fn_nu;
-        if (fn_gc)                              real_lua_gc          = fn_gc;
+        if (fn_ns && fn_ns != &luaL_newstate)             real_luaL_newstate       = fn_ns;
+        if (fn_al && fn_al != &lua_alloc)                 real_lua_alloc           = fn_al;
+        if (fn_nu && fn_nu != &lua_newuserdata)           real_lua_newuserdata     = fn_nu;
+        if (fn_gc)                                        real_lua_gc              = fn_gc;
+        if (fn_cg && fn_cg != &RAAT__codec_get_supported) real_codec_get_supported = fn_cg;
 
         if (real_luaL_newstate && real_lua_newuserdata) {
             __atomic_store_n(&syms_ready, 1, __ATOMIC_RELEASE);
@@ -100,6 +121,30 @@ static void resolve_syms_from_caller(const void *caller_addr) {
         }
     }
     pthread_mutex_unlock(&init_lock);
+}
+
+void RAAT__codec_get_supported(const char ***out_codecs, size_t *out_count) {
+    if (wire_flac_disabled()) {
+        if (out_codecs)
+            *out_codecs = NULL;
+        if (out_count)
+            *out_count = 0;
+        return;
+    }
+
+    if (!__atomic_load_n(&real_codec_get_supported, __ATOMIC_ACQUIRE)) {
+        resolve_syms_from_caller(__builtin_return_address(0));
+    }
+
+    fn_codec_get_supported_t fn = __atomic_load_n(&real_codec_get_supported, __ATOMIC_ACQUIRE);
+    if (fn) {
+        fn(out_codecs, out_count);
+    } else {
+        if (out_codecs)
+            *out_codecs = NULL;
+        if (out_count)
+            *out_count = 0;
+    }
 }
 
 void *luaL_newstate(void) {

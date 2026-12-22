@@ -16,6 +16,7 @@
   const EXTRA_WRAP_ID = "cm-extra-cards-wrap";
   const MTU_PANEL_ID = "cm-mtu-panel";
   const VOL_PANEL_ID = "cm-celcast-vol-panel";
+  const RB_PANEL_ID = "cm-roonbridge-panel";
   const POLL_MS = 5000;
   const MTU_PRESETS = [1500, 4096, 9000];
 
@@ -541,6 +542,99 @@
     }
   }
 
+  // ---- Roon Bridge Runtime & Wire Mode card (/musicapp-setting -> Roon Bridge tab) ----
+  let rbState = null;
+  let rbMode = "memfix";
+  let rbBusy = false;
+  let rbMsg = "";
+  let rbErr = false;
+
+  function rbLiveBadgeHtml() {
+    if (!rbState) return "";
+    if (!rbState.running) return `<span class="cm-badge">Stopped</span>`;
+    if (rbState.memfix_loaded && rbState.raw_pcm_active) {
+      return `<span class="cm-badge">Live: MemFix + Raw PCM</span>`;
+    }
+    if (rbState.memfix_loaded) {
+      return `<span class="cm-badge">Live: MemFix (FLAC)</span>`;
+    }
+    return `<span class="cm-badge">Live: Stock</span>`;
+  }
+
+  function renderRbPanel() {
+    const panel = document.getElementById(RB_PANEL_ID);
+    if (!panel) return;
+    const savedMode = rbState && rbState.mode ? rbState.mode : rbMode;
+    const savedLabel =
+      savedMode === "memfix_raw_pcm"
+        ? "MemFix + Raw PCM"
+        : savedMode === "stock"
+          ? "Stock (No Preload)"
+          : "MemFix (FLAC)";
+    const applyLabel = rbState && rbState.running ? "Apply &amp; Restart" : "Save";
+    panel.innerHTML = `
+      <div class="cm-setting-header">
+        <div class="cm-setting-title">Roon Bridge Runtime &amp; Wire Mode ${rbLiveBadgeHtml()} <span class="cm-badge">Saved: ${savedLabel}</span></div>
+      </div>
+      <div class="cm-setting-sub">
+        <strong>Memory Fix</strong> preloads <code>libraat_memfix.so</code> to prevent RAATServer's Lua buffer leak on 256&nbsp;MB boards.
+        <strong>Raw PCM</strong> additionally disables FLAC wire codec advertisement so Roon Server streams uncompressed PCM directly.
+        <strong>Stock</strong> omits the preload library completely.
+      </div>
+      <div class="cm-mtu-row">
+        <select class="cm-select" id="cm-rb-select" ${rbBusy ? "disabled" : ""}>
+          <option value="memfix" ${rbMode === "memfix" ? "selected" : ""}>Memory Fix + Standard RAAT (FLAC Allowed) — Default</option>
+          <option value="memfix_raw_pcm" ${rbMode === "memfix_raw_pcm" ? "selected" : ""}>Memory Fix + Raw PCM (Disable Wire FLAC)</option>
+          <option value="stock" ${rbMode === "stock" ? "selected" : ""}>Stock Library (No Preload)</option>
+        </select>
+        <button type="button" class="cm-btn-primary" id="cm-rb-apply" ${rbBusy ? "disabled" : ""}>${applyLabel}</button>
+      </div>
+      <div class="cm-status-msg ${rbErr ? "error" : ""}">${escAttr(rbMsg)}</div>
+    `;
+    const sel = panel.querySelector("#cm-rb-select");
+    if (sel) sel.addEventListener("change", () => { rbMode = sel.value; });
+    const applyBtn = panel.querySelector("#cm-rb-apply");
+    if (applyBtn) {
+      applyBtn.addEventListener("click", async () => {
+        rbBusy = true;
+        rbErr = false;
+        rbMsg = rbState && rbState.running ? "Saving and restarting Roon Bridge..." : "Saving settings...";
+        renderRbPanel();
+        try {
+          const data = await postJson(EXTRA_ACTION_URL, { op: "save_roon_bridge", mode: rbMode });
+          if (data && data.roon_bridge) {
+            rbState = data.roon_bridge;
+            if (data.roon_bridge.mode) rbMode = data.roon_bridge.mode;
+          }
+          rbErr = !(data && data.success);
+          rbMsg = (data && data.message) || "Updated";
+        } catch (err) {
+          rbErr = true;
+          rbMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          rbBusy = false;
+          renderRbPanel();
+        }
+      });
+    }
+  }
+
+  async function initRbPanel() {
+    renderRbPanel();
+    try {
+      const data = await postJson(EXTRA_ACTION_URL, { op: "get_config" });
+      if (data && data.roon_bridge) {
+        rbState = data.roon_bridge;
+        if (data.roon_bridge.mode) rbMode = data.roon_bridge.mode;
+      }
+      renderRbPanel();
+    } catch (_) {
+      rbErr = true;
+      rbMsg = "Failed to load Roon Bridge settings";
+      renderRbPanel();
+    }
+  }
+
   // ---- Wired Ethernet MTU card (/system-setting -> Network tab) ----
   let mtuState = null;
   let mtuBusy = false;
@@ -713,10 +807,12 @@
       }
     }
 
-    // 2. Music App Settings -> auto-select tab from ?tab= + mount CelCast Volume card
+    // 2. Music App Settings -> auto-select tab from ?tab= + mount CelCast Volume & Roon Bridge cards
     const existingVol = document.getElementById(VOL_PANEL_ID);
+    const existingRb = document.getElementById(RB_PANEL_ID);
     if (!isMusicAppSetting) {
       if (existingVol) existingVol.remove();
+      if (existingRb) existingRb.remove();
     } else if (cardGrids.length > 0) {
       const params = new URLSearchParams(window.location.search);
       const wantTab = params.get("tab");
@@ -742,6 +838,21 @@
         volPanel.className = "cm-r30-setting-card";
         ccGrid.insertBefore(volPanel, ccGrid.firstChild);
         initVolPanel();
+      }
+      const rbIdx = tabBtns.findIndex((b) => /roon\s*bridge/i.test((b.textContent || "").trim()));
+      const rbGrid =
+        rbIdx >= 0 && cardGrids[rbIdx]
+          ? cardGrids[rbIdx]
+          : rbIdx >= 0 && tabBtns[rbIdx].classList.contains("active") && cardGrids.length === 1
+            ? cardGrids[0]
+            : null;
+      if (rbGrid && (!existingRb || existingRb.parentElement !== rbGrid)) {
+        if (existingRb) existingRb.remove();
+        const rbPanel = document.createElement("div");
+        rbPanel.id = RB_PANEL_ID;
+        rbPanel.className = "cm-r30-setting-card";
+        rbGrid.insertBefore(rbPanel, rbGrid.firstChild);
+        initRbPanel();
       }
     }
 

@@ -11,6 +11,7 @@ source "/celmusper/sbin/utils/json_utils.sh"
 SCREAM_CONF="/musicapps/celmusper/etc/scream.conf"
 OAAT_CONF="/musicapps/celmusper/etc/oaat.conf"
 SQUEEZE_CONF="/musicapps/celmusper/etc/squeezelite.conf"
+ROONBRIDGE_CONF="/musicapps/celmusper/etc/roonbridge.conf"
 
 JSON_INPUT=$(cat)
 OP=$(get_json_value "$JSON_INPUT" "op")
@@ -196,6 +197,50 @@ build_oaat_devices_json() {
     printf '[%s]' "$items"
 }
 
+read_roonbridge_conf() {
+    rb_mode="memfix"
+    if [ -f "$ROONBRIDGE_CONF" ]; then
+        while IFS='=' read -r k v; do
+            k="${k%%#*}"; k="${k//[[:space:]]/}"
+            [ -z "$k" ] && continue
+            v="${v%$'\r'}"
+            case "$k" in
+                mode)
+                    case "$v" in
+                        memfix|memfix_raw_pcm|stock) rb_mode="$v" ;;
+                    esac
+                    ;;
+            esac
+        done < "$ROONBRIDGE_CONF"
+    fi
+
+    rb_running="false"
+    rb_raat_seen="false"
+    rb_memfix_loaded="false"
+    rb_raw_pcm_active="false"
+    if cel_is_active roonbridge; then
+        rb_running="true"
+        local cfile pid cmd
+        for cfile in /proc/[0-9]*/cmdline; do
+            [ -r "$cfile" ] || continue
+            cmd=$(tr '\0' ' ' < "$cfile" 2>/dev/null) || continue
+            case "$cmd" in
+                *"RAATServer"*)
+                    rb_raat_seen="true"
+                    pid="${cfile#/proc/}"
+                    pid="${pid%/cmdline}"
+                    if grep -q "libraat_memfix.so" "/proc/${pid}/maps" 2>/dev/null; then
+                        rb_memfix_loaded="true"
+                        if tr '\0' '\n' < "/proc/${pid}/environ" 2>/dev/null | grep -q "^RAAT_DISABLE_WIRE_FLAC=1$"; then
+                            rb_raw_pcm_active="true"
+                        fi
+                    fi
+                    ;;
+            esac
+        done
+    fi
+}
+
 get_celcast_vol_mode() {
     local v
     v=$(get_celcast_value "audio" "disable_softvol" 2>/dev/null)
@@ -211,6 +256,7 @@ emit_config() {
     read_scream_conf
     read_oaat_conf
     read_squeeze_conf
+    read_roonbridge_conf
     local plughw_json hw_json oaat_json cc_vol
     plughw_json=$(build_alsa_devices_json "plughw")
     hw_json=$(build_alsa_devices_json "hw")
@@ -222,6 +268,12 @@ emit_config() {
   "success": ${ok},
   "message": "$(json_esc "$msg")",
   "celcast_volume_mode": "${cc_vol}",
+  "roon_bridge": {
+    "mode": "$(json_esc "$rb_mode")",
+    "running": ${rb_running},
+    "memfix_loaded": ${rb_memfix_loaded},
+    "raw_pcm_active": ${rb_raw_pcm_active}
+  },
   "scream": {
     "device": "$(json_esc "$sc_device")",
     "mode": "$(json_esc "$sc_mode")",
@@ -358,6 +410,41 @@ EOF
             emit_config true "Squeezelite settings saved and service restarted"
         else
             emit_config true "Squeezelite settings saved"
+        fi
+        ;;
+    save_roon_bridge)
+        n_mode=$(sanitize_val "$(get_json_value "$JSON_INPUT" "mode")")
+        case "$n_mode" in
+            memfix|memfix_raw_pcm|stock) ;;
+            *)
+                emit_config false "Invalid Roon Bridge mode: ${n_mode}"
+                exit 0
+                ;;
+        esac
+
+        mkdir -p /musicapps/celmusper/etc
+        cat > "$ROONBRIDGE_CONF" <<EOF
+mode=${n_mode}
+EOF
+        sync
+        if cel_is_active roonbridge; then
+            cel_restart roonbridge >/dev/null 2>&1
+            for _i in 1 2 3 4 5 6; do
+                sleep 1
+                read_roonbridge_conf
+                if [ "$rb_raat_seen" = "true" ]; then
+                    if [ "$n_mode" = "memfix_raw_pcm" ] && [ "$rb_memfix_loaded" = "true" ] && [ "$rb_raw_pcm_active" = "true" ]; then
+                        break
+                    elif [ "$n_mode" = "memfix" ] && [ "$rb_memfix_loaded" = "true" ] && [ "$rb_raw_pcm_active" = "false" ]; then
+                        break
+                    elif [ "$n_mode" = "stock" ] && [ "$rb_memfix_loaded" = "false" ]; then
+                        break
+                    fi
+                fi
+            done
+            emit_config true "Roon Bridge settings saved and service restarted"
+        else
+            emit_config true "Roon Bridge settings saved (will apply when Roon Bridge starts)"
         fi
         ;;
     *)
