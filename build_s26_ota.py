@@ -669,6 +669,7 @@ def main() -> int:
         "libasound_module_pcm_oaat.so",
         "libasound_module_pcm_cmsp.so",
         "libfix_stream0_dsd.so",
+        "libstdc++.so.6",
     ):
         if not (bins_dir / req_bin).is_file():
             print(f"ERROR: Missing compiled binary {bins_dir / req_bin}. Run ./build_binaries.sh s26 first.", file=sys.stderr)
@@ -726,6 +727,7 @@ def main() -> int:
         ("./celmusper/bin/scream", (bins_dir / "scream").read_bytes(), 0o755),
         ("./celmusper/bin/tune-bridge", (bins_dir / "tune-bridge").read_bytes(), 0o755),
         ("./celmusper/lib/libfix_stream0_dsd.so", (bins_dir / "libfix_stream0_dsd.so").read_bytes(), 0o755),
+        ("./celmusper/lib/tune/libstdc++.so.6", (bins_dir / "libstdc++.so.6").read_bytes(), 0o755),
         ("./usr/lib/alsa-lib/libasound_module_pcm_oaat.so", (bins_dir / "libasound_module_pcm_oaat.so").read_bytes(), 0o755),
         ("./usr/lib/alsa-lib/libasound_module_pcm_cmsp.so", (bins_dir / "libasound_module_pcm_cmsp.so").read_bytes(), 0o755),
         ("./celmusper/etc.default/oaat_driver.toml", (OVERLAY_DIR / "celmusper/etc.default/oaat_driver.toml").read_bytes(), 0o644),

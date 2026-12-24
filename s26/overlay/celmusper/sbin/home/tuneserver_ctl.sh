@@ -671,8 +671,13 @@ worker_install() {
 
     write_job_status "install" "running" 78 "Checking dependencies" "Verifying shared libraries with ldd..."
     if command -v ldd >/dev/null 2>&1; then
-        local missing_libs
-        missing_libs=$(ldd /musicapps/TuneServer.new/tune-server 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')
+        local ldd_out missing_libs
+        if [ -d /celmusper/lib/tune ]; then
+            ldd_out=$(LD_LIBRARY_PATH="/celmusper/lib/tune${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd /musicapps/TuneServer.new/tune-server 2>&1 || true)
+        else
+            ldd_out=$(ldd /musicapps/TuneServer.new/tune-server 2>&1 || true)
+        fi
+        missing_libs=$(printf '%s\n' "$ldd_out" | grep -i "not found" | sed 's/^[[:space:]]*//' | head -n 4 | tr '\n' '; ' | sed 's/; $//')
         if [ -n "$missing_libs" ]; then
             write_job_status "install" "error" 78 "Missing libraries" "tune-server requires missing shared libraries: ${missing_libs}"
             exit 1

@@ -24,7 +24,8 @@ build_s26() {
         "${out_dir}/tune-bridge" \
         "${out_dir}/libasound_module_pcm_oaat.so" \
         "${out_dir}/libasound_module_pcm_cmsp.so" \
-        "${out_dir}/libfix_stream0_dsd.so"
+        "${out_dir}/libfix_stream0_dsd.so" \
+        "${out_dir}/libstdc++.so.6"
     echo "=== S26 binaries ready in ${out_dir} ==="
     ls -lh "${out_dir}"
 }
@@ -47,7 +48,10 @@ build_dac() {
 case "${TARGET}" in
     s26) build_s26 ;;
     dac) build_dac ;;
-    all) build_s26 && build_dac ;;
+    all)
+        build_s26
+        build_dac
+        ;;
     *)
         echo "Usage: $0 [s26|dac|all]" >&2
         exit 1

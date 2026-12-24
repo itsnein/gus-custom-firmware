@@ -160,38 +160,47 @@
     `;
   }
 
+  let tsJobInFlight = false;
+
+  async function pollTsJobOnce() {
+    if (tsJobInFlight) return;
+    if (!document.getElementById(TUNE_PAGE_ID)) {
+      stopTsJobPoll();
+      return;
+    }
+    tsJobInFlight = true;
+    try {
+      const data = await callTuneApi({ op: "job_status" });
+      if (data && data.job) {
+        if (tsCfg) {
+          tsCfg.job = data.job;
+          tsCfg.job_active = !!data.job_active;
+          tsCfg.installed = !!data.installed;
+          tsCfg.running = !!data.running;
+          tsCfg.installed_version = data.installed_version || "";
+          tsCfg.installed_flavor = data.installed_flavor || "";
+        }
+        const box = document.getElementById("cm-ts-job-box");
+        if (box) box.innerHTML = renderTsJobBoxHtml(data.job);
+        if (!data.job_active && data.job.state !== "running") {
+          stopTsJobPoll();
+          tsErr = data.job.state === "error";
+          tsMsg = data.job.message || "";
+          await loadTuneConfig(true);
+          renderTunePage();
+        }
+      }
+    } catch (_) {
+      // ignore transient poll hiccups
+    } finally {
+      tsJobInFlight = false;
+    }
+  }
+
   function startTsJobPoll() {
     if (tsJobTimer) return;
-    tsJobTimer = setInterval(async () => {
-      if (!document.getElementById(TUNE_PAGE_ID)) {
-        stopTsJobPoll();
-        return;
-      }
-      try {
-        const data = await callTuneApi({ op: "job_status" });
-        if (data && data.job) {
-          if (tsCfg) {
-            tsCfg.job = data.job;
-            tsCfg.job_active = !!data.job_active;
-            tsCfg.installed = !!data.installed;
-            tsCfg.running = !!data.running;
-            tsCfg.installed_version = data.installed_version || "";
-            tsCfg.installed_flavor = data.installed_flavor || "";
-          }
-          const box = document.getElementById("cm-ts-job-box");
-          if (box) box.innerHTML = renderTsJobBoxHtml(data.job);
-          if (!data.job_active && data.job.state !== "running") {
-            stopTsJobPoll();
-            tsErr = data.job.state === "error";
-            tsMsg = data.job.message || "";
-            await loadTuneConfig(true);
-            renderTunePage();
-          }
-        }
-      } catch (_) {
-        // ignore transient poll hiccups
-      }
-    }, 1500);
+    setTimeout(pollTsJobOnce, 400);
+    tsJobTimer = setInterval(pollTsJobOnce, 1500);
   }
 
   async function loadTuneConfig(quiet) {
@@ -625,7 +634,6 @@
       clearInterval(pollTimer);
       pollTimer = null;
     }
-    stopTsJobPoll();
   }
 
   function hideStockOwnerList(ownerList) {

@@ -205,6 +205,9 @@ start_service() {
     export TUNE_OPEN_BROWSER="false"
     export RUST_LOG="${log_level:-info}"
     export PATH="${EXEC_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    if [ -d /celmusper/lib/tune ]; then
+        export LD_LIBRARY_PATH="/celmusper/lib/tune${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
 
     if [ "$telemetry" = "1" ]; then
         export TUNE_TELEMETRY="true"
