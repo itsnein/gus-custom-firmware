@@ -91,6 +91,7 @@
   let tsUpdateInfo = null;
   let tsLogs = null;
   let tsJobTimer = null;
+  let tuneFallbackTimer = null;
   let tsFlavorSel = "";
   let tsOfflineSel = "";
   let tsIncludeArtwork = false;
@@ -131,6 +132,13 @@
     if (tsJobTimer) {
       clearInterval(tsJobTimer);
       tsJobTimer = null;
+    }
+  }
+
+  function clearTuneFallbackTimer() {
+    if (tuneFallbackTimer) {
+      clearTimeout(tuneFallbackTimer);
+      tuneFallbackTimer = null;
     }
   }
 
@@ -1297,17 +1305,43 @@
 
     const existingTunePage = document.getElementById(TUNE_PAGE_ID);
     if (!isTuneAppPage) {
+      clearTuneFallbackTimer();
       if (existingTunePage) existingTunePage.remove();
       stopTsJobPoll();
     } else {
-      const host = document.querySelector(".app-settings-page");
-      if (host && (!existingTunePage || existingTunePage.parentElement !== host)) {
-        if (existingTunePage) existingTunePage.remove();
-        const tunePage = document.createElement("section");
-        tunePage.id = TUNE_PAGE_ID;
-        host.appendChild(tunePage);
-        renderTunePage();
-        loadTuneConfig(false);
+      const appSettingsHost = document.querySelector(".app-settings-page");
+      if (appSettingsHost) {
+        clearTuneFallbackTimer();
+        if (!existingTunePage) {
+          const tunePage = document.createElement("section");
+          tunePage.id = TUNE_PAGE_ID;
+          appSettingsHost.appendChild(tunePage);
+          renderTunePage();
+          loadTuneConfig(false);
+        } else if (existingTunePage.parentElement !== appSettingsHost) {
+          existingTunePage.classList.remove("cm-tune-standalone");
+          appSettingsHost.appendChild(existingTunePage);
+        }
+      } else if (!existingTunePage && !tuneFallbackTimer) {
+        tuneFallbackTimer = setTimeout(() => {
+          tuneFallbackTimer = null;
+          const curPath = window.location.pathname;
+          if (curPath !== "/celmusperos/apps/tune" && curPath !== "/celmusperos/apps/tune/") return;
+          if (document.getElementById(TUNE_PAGE_ID)) return;
+          const fallbackHost =
+            document.querySelector(".app-settings-page") ||
+            document.getElementById("app") ||
+            document.body;
+          if (!fallbackHost) return;
+          const tunePage = document.createElement("section");
+          tunePage.id = TUNE_PAGE_ID;
+          if (!fallbackHost.classList.contains("app-settings-page")) {
+            tunePage.classList.add("cm-tune-standalone");
+          }
+          fallbackHost.appendChild(tunePage);
+          renderTunePage();
+          loadTuneConfig(false);
+        }, 250);
       }
     }
   }

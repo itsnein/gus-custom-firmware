@@ -24,11 +24,12 @@ PIDFILE="/var/run/tuneserver.pid"
 LOGFILE="/var/log/tuneserver.log"
 
 load_conf() {
-    local default_disk="/mnt/localdisk/disk0"
+    local default_disk="/musicapps"
+    [ -d /mnt/localdisk/disk0 ] && default_disk="/mnt/localdisk/disk0"
     if type get_celmusper_data_disk >/dev/null 2>&1; then
         local detected
         detected=$(get_celmusper_data_disk 2>/dev/null || true)
-        [ -n "$detected" ] && default_disk="$detected"
+        [ -n "$detected" ] && [ -d "$detected" ] && default_disk="$detected"
     fi
 
     flavor="standard"
@@ -125,9 +126,9 @@ prepare_exec_dir() {
         if [ ! -x "${RAM_DIR}/tune-server" ] || [ "$disk_ver" != "$ram_ver" ] || [ "$disk_flv" != "$ram_flv" ]; then
             local need_kb free_kb req_kb
             need_kb=$(du -sk "$DISK_DIR" 2>/dev/null | awk '{print $1}')
-            free_kb=$(df -k /tmp 2>/dev/null | awk 'NR==2 {print $4}')
-            [ -z "$need_kb" ] && need_kb=280000
-            [ -z "$free_kb" ] && free_kb=0
+            free_kb=$(df -Pk /tmp 2>/dev/null | awk 'NR==2 {print $4}')
+            [[ "$need_kb" =~ ^[0-9]+$ ]] || need_kb=280000
+            [[ "$free_kb" =~ ^[0-9]+$ ]] || free_kb=0
             req_kb=$((need_kb + 102400))
             if [ "$free_kb" -lt "$req_kb" ]; then
                 echo "[tuneserver] WARNING: insufficient /tmp RAM (${free_kb}KB free, need ${req_kb}KB); falling back to Disk mode" >>"$LOGFILE"

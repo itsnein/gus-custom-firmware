@@ -269,8 +269,8 @@ df_free_mb() {
         p=$(dirname "$p")
     done
     local kb
-    kb=$(df -k "$p" 2>/dev/null | awk 'NR==2 {print $4}')
-    [ -z "$kb" ] && kb=0
+    kb=$(df -Pk "$p" 2>/dev/null | awk 'NR==2 {print $4}')
+    [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
     echo $((kb / 1024))
 }
 
@@ -279,6 +279,7 @@ file_size_kb() {
     if [ -f "$f" ]; then
         local b
         b=$(wc -c < "$f" 2>/dev/null || echo 0)
+        [[ "$b" =~ ^[0-9]+$ ]] || b=0
         echo $(((b + 1023) / 1024))
     else
         echo 0
@@ -288,7 +289,10 @@ file_size_kb() {
 dir_size_kb() {
     local d="$1"
     if [ -d "$d" ]; then
-        du -sk "$d" 2>/dev/null | awk '{print $1}'
+        local kb
+        kb=$(du -sk "$d" 2>/dev/null | awk '{print $1}')
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        echo "$kb"
     else
         echo 0
     fi
@@ -1031,9 +1035,9 @@ EOF
 
         if [ "$n_pos" = "1" ] && [ -x "${DISK_DIR}/tune-server" ]; then
             need_kb=$(du -sk "$DISK_DIR" 2>/dev/null | awk '{print $1}')
-            free_kb=$(df -k /tmp 2>/dev/null | awk 'NR==2 {print $4}')
-            [ -z "$need_kb" ] && need_kb=280000
-            [ -z "$free_kb" ] && free_kb=0
+            free_kb=$(df -Pk /tmp 2>/dev/null | awk 'NR==2 {print $4}')
+            [[ "$need_kb" =~ ^[0-9]+$ ]] || need_kb=280000
+            [[ "$free_kb" =~ ^[0-9]+$ ]] || free_kb=0
             if [ "$free_kb" -lt $((need_kb + 102400)) ]; then
                 emit_status false "Not enough free RAM in /tmp (${free_kb}KB free, need $((need_kb + 102400))KB)"
                 exit 0

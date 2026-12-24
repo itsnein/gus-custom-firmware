@@ -283,6 +283,11 @@
   box-sizing: border-box;
 }
 
+#cm-tune-page.cm-tune-standalone {
+  min-height: 100vh;
+  background: #111318;
+}
+
 #cm-tune-page .cm-ts-card {
   padding: 18px 20px;
   border-radius: 12px;

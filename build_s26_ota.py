@@ -116,6 +116,21 @@ def make_dirinfo(name: str, mode: int = 0o755) -> tarfile.TarInfo:
 
 def patch_index_html(raw: bytes, asset_ver: str) -> bytes:
     html = raw.decode("utf-8")
+    entry_target = '<script type="module" crossorigin src="/assets/index-Bd-ksP-M.js"></script>'
+    if entry_target not in html:
+        raise RuntimeError("Could not locate index-Bd-ksP-M.js script tag in vue6/index.html")
+    entry_replacement = (
+        '    <script type="importmap">\n'
+        '      {\n'
+        '        "imports": {\n'
+        f'          "/assets/index-Bd-ksP-M.js": "/assets/index-Bd-ksP-M.js?v={asset_ver}",\n'
+        f'          "/assets/AppSettings-IJer6Ze0.js": "/assets/AppSettings-IJer6Ze0.js?v={asset_ver}"\n'
+        '        }\n'
+        '      }\n'
+        '    </script>\n'
+        f'    <script type="module" crossorigin src="/assets/index-Bd-ksP-M.js?v={asset_ver}"></script>'
+    )
+    html = html.replace(entry_target, entry_replacement, 1)
     if "custom-multiapp.js" not in html:
         inject = (
             f'    <link rel="stylesheet" href="/assets/custom-multiapp.css?v={asset_ver}">\n'

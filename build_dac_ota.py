@@ -112,12 +112,26 @@ def patch_vue_index_js(path: Path) -> None:
     path.write_text(text.replace(target, "return t()", 1), encoding="utf-8")
 
 
-def patch_index_html(path: Path, build_id: str) -> None:
+def patch_index_html(path: Path, asset_ver: str) -> None:
     html = path.read_text(encoding="utf-8")
+    entry_target = '<script type="module" crossorigin src="/assets/index-Ck-u88Ye.js"></script>'
+    if entry_target not in html:
+        raise RuntimeError("Could not locate index-Ck-u88Ye.js script tag in index.html")
+    entry_replacement = (
+        '    <script type="importmap">\n'
+        '      {\n'
+        '        "imports": {\n'
+        f'          "/assets/index-Ck-u88Ye.js": "/assets/index-Ck-u88Ye.js?v={asset_ver}"\n'
+        '        }\n'
+        '      }\n'
+        '    </script>\n'
+        f'    <script type="module" crossorigin src="/assets/index-Ck-u88Ye.js?v={asset_ver}"></script>'
+    )
+    html = html.replace(entry_target, entry_replacement, 1)
     if "custom-r30.js" not in html:
         inject = (
-            f'    <link rel="stylesheet" href="/assets/custom-r30.css?v={build_id}">\n'
-            f'    <script defer src="/assets/custom-r30.js?v={build_id}"></script>\n'
+            f'    <link rel="stylesheet" href="/assets/custom-r30.css?v={asset_ver}">\n'
+            f'    <script defer src="/assets/custom-r30.js?v={asset_ver}"></script>\n'
             "  </head>"
         )
         if "</head>" not in html:
@@ -410,7 +424,11 @@ def build_variant(
         (work / "celmusper/etc.default/build").write_text(f"{rootfs_build}\n", encoding="utf-8")
         (work / "celmusper/etc.default/version").write_text(f"{version_str}\n", encoding="utf-8")
 
-        patch_index_html(work / "celmusper/www/index.html", ota_build)
+        asset_hash = hashlib.sha256(
+            (OVERLAY_DIR / "celmusper/www/assets/custom-r30.js").read_bytes()
+            + (OVERLAY_DIR / "celmusper/www/assets/custom-r30.css").read_bytes()
+        ).hexdigest()[:8]
+        patch_index_html(work / "celmusper/www/index.html", f"{ota_build}-{asset_hash}")
         patch_vue_index_js(work / "celmusper/www/assets/index-Ck-u88Ye.js")
         patch_celmusperos_conf(work / "celmusper/etc.default/celmusperos.conf")
         patch_celcast_conf(work / "celmusper/etc.default/celcast.conf")
