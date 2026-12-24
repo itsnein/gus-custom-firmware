@@ -14,19 +14,21 @@ A transparent, community-developed patch of official **6.0.0 (`build 2273`)** fo
 
 ## What's Changed (vs. Official Stock 6.0.0 build 2273)
 
-1. **CelMusper Player Native DSD Direct Fix** — bundles open-source `libfix_stream0_dsd.so` (preloaded into `celmusper`) so **DSD Direct (Native)** playback works on USB / I2S DACs whose `/proc/asound/cardN/stream0` reports `Format: SPECIAL DSD_U32_BE`.
-2. **Built-in Roon Server Virtual ALSA Drivers for OAAT & CMSP v2 + Uncompressed RAAT Toggle** — bundles `libasound_module_pcm_oaat.so` (built from `itsnein/oaat-alsa-driver`) and `libasound_module_pcm_cmsp.so` (built from `cmsp-alsa-driver/`), individually configurable under Roon Server settings (`/celmusperos/apps/roon`) alongside a **RAAT Wire FLAC / Uncompressed Raw PCM** toggle (`-bit:roon.broker.raat_flac=false`), allowing Roon to play bit-perfect PCM & Native DSD over LAN to any active OAAT or CMSP v2 endpoint (e.g., R30). Virtual cards appear automatically via mDNS when endpoints are online and hide automatically when offline.
-3. **Real-Time Core-Affinity & IRQ Isolation for S26 Endpoints** (`rt_audio_tune.sh`) — isolates NIC IRQs on Core 0 and USB/I2S audio IRQs + ALSA `MMAP` / `mlockall` playback on the dedicated audio core (`play_cpu_core`) when using S26 as an OAAT or CelMusper Transport endpoint.
-4. **Separate Independent Toggles for All 9 Services** — CelMusper, CelCast, Roon Server, Roon Bridge, HQPlayer NAA, CelMusper Transport, UPnP Server, **Scream**, and **OAAT (Tune Bridge, bit-perfect `hw:0,0` default)** can each be toggled independently.
-4. **Bundled Scream (ALSA Receiver) & OAAT (`tune-bridge` v0.2.9)** — open-source network audio endpoints with independent toggles, reboot persistence, and expandable inline Web UI configuration drawers (`>`).
-5. **Qobuz Connect in CelCast Settings** — enabled on S26 (`s26_gen1_default.json`).
-6. **Live No-Reboot Roon Server Disk ↔ RAM Switching** — switches between Disk and RAM with tmpfs free-space checks and automatic restart without rebooting.
-7. **Direct Access to Settings Sub-Pages** — click CelMusper, CelCast, or Roon Server (`>`) anytime regardless of active app.
-8. **Post-Reboot Service Persistence** — re-enabled `musicapps_all_start.sh` on boot so enabled services restart automatically after reboot.
-9. **Wired Ethernet MTU Setting** — added under **Network** settings (`1500` / `4096` / `9000` presets + custom `1280–9000`, applied live & saved across reboots).
-10. **Roon Bridge Disk Mode Default** (`roon_bridge_position=0`) — so Roon Bridge self-updates survive reboots.
-11. **OTA 30s CGI Timeout & Static/DHCP Network Switch Fixes** — detaches `install.sh` stdio so upgrades never hit the 30s Web UI timeout on slow Wi-Fi / Windows Docker NAT, and only restarts `CelCast` / `UPnP Server` if they were already running.
-12. **1-Click Official Rollback** — inner rootfs build `2272` restores official stock `2273` anytime from `www.celaudio.com`.
+1. **Native Tune Server Support (No Docker)** — adds an independent **Tune Server** service toggle and a dedicated **Tune Server** settings page (`/celmusperos/apps/tune`) with on-device SHA-256 verified **Install / Update** directly from `download.tune.audio` (supporting both **Standard** and **Diretta Edition** x86_64 builds, plus offline `.tar.gz` installation from `disk0`), live no-reboot **Disk (`/musicapps/TuneServer`) ↔ RAM (`/tmp/TuneServer`)** switching, configurable `TuneData` & `TuneBackups` directories, online WAL-safe `sqlite3` **Backup / Restore**, **Initialize / Reset DB**, **Rescan Library**, log viewer, and a direct **`Open UI (:8888) ↗`** shortcut. Proprietary Tune binaries are never bundled into this firmware image.
+2. **Roon Telemetry & Remote-Push Privacy Control** — opt-in toggle under **Roon Server** settings (`/celmusperos/apps/roon`) passing Roon's built-in CLI flags (`-nopush=1`, Sentry disabled, DeviceMap & 60s event analytics diverted to loopback) to both **Roon Server** and **Roon Bridge** with live `/proc/<pid>/cmdline` verification.
+3. **CelMusper Player Native DSD Direct Fix** — bundles open-source `libfix_stream0_dsd.so` (preloaded into `celmusper`) so **DSD Direct (Native)** playback works on USB / I2S DACs whose `/proc/asound/cardN/stream0` reports `Format: SPECIAL DSD_U32_BE`.
+4. **Built-in Roon Server Virtual ALSA Drivers for OAAT & CMSP v2 + Uncompressed RAAT Toggle** — bundles `libasound_module_pcm_oaat.so` (built from `itsnein/oaat-alsa-driver`) and `libasound_module_pcm_cmsp.so` (built from `cmsp-alsa-driver/`), individually configurable under Roon Server settings (`/celmusperos/apps/roon`) alongside a **RAAT Wire FLAC / Uncompressed Raw PCM** toggle (`-bit:roon.broker.raat_flac=false`), allowing Roon to play bit-perfect PCM & Native DSD over LAN to any active OAAT or CMSP v2 endpoint (e.g., R30). Virtual cards appear automatically via mDNS when endpoints are online and hide automatically when offline.
+5. **Real-Time Core-Affinity & IRQ Isolation for S26 Endpoints** (`rt_audio_tune.sh`) — isolates NIC IRQs on Core 0 and USB/I2S audio IRQs + ALSA `MMAP` / `mlockall` playback on the dedicated audio core (`play_cpu_core`) when using S26 as an OAAT or CelMusper Transport endpoint.
+6. **Separate Independent Toggles for All 10 Services** — CelMusper, CelCast, Roon Server, Roon Bridge, **Tune Server**, HQPlayer NAA, CelMusper Transport, UPnP Server, **Scream**, and **OAAT (Tune Bridge, bit-perfect `hw:0,0` default)** can each be toggled independently.
+7. **Bundled Scream (ALSA Receiver) & OAAT (`tune-bridge` v0.2.9)** — open-source network audio endpoints with independent toggles, reboot persistence, and expandable inline Web UI configuration drawers (`>`).
+8. **Qobuz Connect in CelCast Settings** — enabled on S26 (`s26_gen1_default.json`).
+9. **Live No-Reboot Roon Server Disk ↔ RAM Switching** — switches between Disk and RAM with tmpfs free-space checks and automatic restart without rebooting.
+10. **Direct Access to Settings Sub-Pages** — click CelMusper, CelCast, or Roon Server (`>`) anytime regardless of active app.
+11. **Post-Reboot Service Persistence & Clean Shutdown** — re-enabled `musicapps_all_start.sh` on boot so enabled services restart automatically after reboot, and added graceful shutdown stops for Tune Server (SQLite WAL flush), Scream, and OAAT.
+12. **Wired Ethernet MTU Setting** — added under **Network** settings (`1500` / `4096` / `9000` presets + custom `1280–9000`, applied live & saved across reboots).
+13. **Roon Bridge Disk Mode Default** (`roon_bridge_position=0`) — so Roon Bridge self-updates survive reboots.
+14. **OTA 30s CGI Timeout & Static/DHCP Network / DNS Fixes** — detaches `install.sh` stdio so upgrades never hit the 30s Web UI timeout on slow Wi-Fi / Windows Docker NAT, only restarts `CelCast` / `UPnP Server` if they were already running, tags & clears `/etc/resolv.conf` cleanly on Static ↔ DHCP switches (so stale static DNS never sticks until reboot), and applies edited Static DNS/IP live when Static Network is already active.
+15. **1-Click Official Rollback** — inner rootfs build `2272` restores official stock `2273` anytime from `www.celaudio.com`.
 
 ---
 
@@ -67,7 +69,7 @@ Find your PC/Mac's LAN IP address (for example `192.168.1.50`), open a terminal 
 Quick check (optional):
 ```bash
 curl "http://localhost/firmware/S26/build?selftest=1"
-# Expected output: 2280 (on Windows PowerShell use: curl.exe)
+# Expected output: 2281 (on Windows PowerShell use: curl.exe)
 ```
 
 ### 2. Point Your S26's Temporary DNS to Your PC/Mac
@@ -78,7 +80,7 @@ curl "http://localhost/firmware/S26/build?selftest=1"
 ### 3. Run System Upgrade
 
 1. Open S26 Web UI → **System Upgrade → Check for Update**.
-2. Confirm it shows **`6.0.0-custom-public (build 2280)`**.
+2. Confirm it shows **`6.0.0-custom-public (build 2281)`**.
 3. Click **Upgrade** → wait for **Upgrade Complete** → click **Reboot**.
 
 ### 4. Stop Docker

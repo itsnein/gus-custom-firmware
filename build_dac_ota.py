@@ -173,6 +173,25 @@ def patch_celcast_switch(path: Path) -> None:
 
 def patch_staticnetwork_switch(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
+
+    static_dns_1_old = '            echo "nameserver ${dns}" > /etc/resolv.conf'
+    static_dns_1_new = '            echo "nameserver ${dns} # ${iface}" > /etc/resolv.conf'
+    if static_dns_1_old not in text:
+        raise RuntimeError(f"Could not locate apply_hot_static resolv.conf write in {path}")
+    text = text.replace(static_dns_1_old, static_dns_1_new, 1)
+
+    static_dns_2_old = '            echo "nameserver ${DNS}" > /etc/resolv.conf'
+    static_dns_2_new = '            echo "nameserver ${DNS} # ${NET_IFACE}" > /etc/resolv.conf'
+    if static_dns_2_old not in text:
+        raise RuntimeError(f"Could not locate sysv static resolv.conf write in {path}")
+    text = text.replace(static_dns_2_old, static_dns_2_new, 1)
+
+    dhcp_clear_old = "            rm -f /run/net_ready\n"
+    dhcp_clear_new = "            rm -f /run/net_ready\n            : > /etc/resolv.conf\n"
+    if dhcp_clear_old not in text:
+        raise RuntimeError(f"Could not locate apply_hot_dhcp net_ready reset in {path}")
+    text = text.replace(dhcp_clear_old, dhcp_clear_new, 1)
+
     old_1 = (
         "            cel_stop minidlna >/dev/null 2>&1\n"
         "            sleep 1\n"
@@ -194,6 +213,51 @@ def patch_staticnetwork_switch(path: Path) -> None:
         "                if cel_is_active celcast; then cel_restart celcast >/dev/null 2>&1; fi"
     )
     path.write_text(text.replace(old_1, new_1, 1).replace(old_2, new_2, 1), encoding="utf-8")
+
+
+def patch_staticnetwork_set(path: Path) -> None:
+    """Apply updated DNS (and changed IP/gateway) immediately when Static Network is already active."""
+    text = path.read_text(encoding="utf-8")
+    anchor = 'set_celmusperos_value "dns" "${DNS}"'
+    if anchor not in text:
+        raise RuntimeError(f"Could not locate dns save anchor in {path}")
+    inject = (
+        anchor
+        + "\n\n"
+        + "# If Static Network is already active, apply updated DNS (and changed IP/gateway) live\n"
+        + "if [ -f /celmusper/sbin/utils/network_state.sh ]; then\n"
+        + "    . /celmusper/sbin/utils/network_state.sh\n"
+        + "    _st_if=$(net_state_ifaces 2>/dev/null | head -1)\n"
+        + '    if [ -n "$_st_if" ] && [ "$(net_state_get "$_st_if" 2>/dev/null)" = "static" ]; then\n'
+        + '        echo "nameserver ${DNS} # ${_st_if}" > /etc/resolv.conf\n'
+        + "        cat > /etc/network/interfaces <<EOF2\n"
+        + "auto lo\n"
+        + "iface lo inet loopback\n\n"
+        + "auto ${_st_if}\n"
+        + "iface ${_st_if} inet static\n"
+        + "  address ${IP_ADDRESS}\n"
+        + "  netmask ${SUBNET_MASK:-255.255.255.0}\n"
+        + "  gateway ${GATEWAY}\n"
+        + "  pre-up /etc/network/nfs_check\n"
+        + "EOF2\n"
+        + "        _cur_cidr=$(ip -4 -o addr show dev \"$_st_if\" scope global 2>/dev/null | awk '{print $4; exit}')\n"
+        + "        _cur_gw=$(ip -4 route show default dev \"$_st_if\" 2>/dev/null | awk '{print $3; exit}')\n"
+        + '        if [ "$_cur_cidr" != "${IP_ADDRESS}/${NETMASK:-24}" ] || [ "$_cur_gw" != "${GATEWAY}" ]; then\n'
+        + "            (\n"
+        + "                (\n"
+        + "                    exec </dev/null >/dev/null 2>&1\n"
+        + "                    sleep 1\n"
+        + '                    ip addr flush dev "$_st_if"\n'
+        + '                    ip addr add "${IP_ADDRESS}/${NETMASK:-24}" dev "$_st_if"\n'
+        + '                    ip link set "$_st_if" up\n'
+        + '                    ip route replace default via "${GATEWAY}" dev "$_st_if"\n'
+        + "                ) &\n"
+        + "            ) &\n"
+        + "        fi\n"
+        + "    fi\n"
+        + "fi"
+    )
+    path.write_text(text.replace(anchor, inject, 1), encoding="utf-8")
 
 
 def patch_roonbridge_init(path: Path) -> None:
@@ -227,16 +291,23 @@ def patch_roonbridge_init(path: Path) -> None:
             raise RuntimeError(f"Could not locate DAEMON_EXECUTABLE launch line in {path}")
         launch_replacement = (
             '    _RB_MODE="memfix"\n'
+            '    _RB_BLOCK_TEL="0"\n'
             '    if [ -f "/musicapps/celmusper/etc/roonbridge.conf" ]; then\n'
             '        _m=$(sed -n \'s/^[[:space:]]*mode[[:space:]]*=[[:space:]]*\\([a-z0-9_]*\\)[[:space:]]*$/\\1/p\' /musicapps/celmusper/etc/roonbridge.conf | tail -n 1)\n'
             '        [ -n "$_m" ] && _RB_MODE="$_m"\n'
+            '        _bt=$(sed -n \'s/^[[:space:]]*block_telemetry[[:space:]]*=[[:space:]]*\\([01]\\)[[:space:]]*$/\\1/p\' /musicapps/celmusper/etc/roonbridge.conf | tail -n 1)\n'
+            '        [ -n "$_bt" ] && _RB_BLOCK_TEL="$_bt"\n'
+            "    fi\n"
+            '    _RB_EXTRA_OPTS=""\n'
+            '    if [ "$_RB_BLOCK_TEL" = "1" ]; then\n'
+            '        _RB_EXTRA_OPTS="-nopush=1 -devicemapserver=http://127.0.0.1:1/"\n'
             "    fi\n"
             '    if [ "$_RB_MODE" = "memfix_raw_pcm" ] && [ -f "/celmusper/lib/libraat_memfix.so" ]; then\n'
-            '        RAAT_DISABLE_WIRE_FLAC=1 LD_PRELOAD="/celmusper/lib/libraat_memfix.so" nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS >>"$LOGFILE" 2>&1 &\n'
+            '        RAAT_DISABLE_WIRE_FLAC=1 LD_PRELOAD="/celmusper/lib/libraat_memfix.so" nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS $_RB_EXTRA_OPTS >>"$LOGFILE" 2>&1 &\n'
             '    elif [ "$_RB_MODE" != "stock" ] && [ -f "/celmusper/lib/libraat_memfix.so" ]; then\n'
-            '        LD_PRELOAD="/celmusper/lib/libraat_memfix.so" nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS >>"$LOGFILE" 2>&1 &\n'
+            '        LD_PRELOAD="/celmusper/lib/libraat_memfix.so" nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS $_RB_EXTRA_OPTS >>"$LOGFILE" 2>&1 &\n'
             "    else\n"
-            '        nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS >>"$LOGFILE" 2>&1 &\n'
+            '        nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS $_RB_EXTRA_OPTS >>"$LOGFILE" 2>&1 &\n'
             "    fi"
         )
         text = text.replace(launch_target, launch_replacement, 1)
@@ -346,6 +417,7 @@ def build_variant(
         patch_celcast_volume_mode_set(work / "celmusper/sbin/musicapps/celcast_volume_mode_set.sh")
         patch_celcast_switch(work / "celmusper/sbin/home/celcast_switch.sh")
         patch_staticnetwork_switch(work / "celmusper/sbin/home/staticnetwork_switch.sh")
+        patch_staticnetwork_set(work / "celmusper/sbin/system/staticnetwork_set.sh")
         patch_roonbridge_init(work / "etc/init.d/roonbridge")
         default_rb_init = work / "celmusper/etc.default/init.d/roonbridge"
         if default_rb_init.is_file() and not default_rb_init.is_symlink():
@@ -416,12 +488,14 @@ def build_variant(
     (target_dir / "musicapps_version").write_text("2\n", encoding="utf-8")
 
     features = [
+        "• Added opt-in Roon Bridge Telemetry & Remote-Push Privacy toggle (-nopush=1, disable DeviceMap) under Roon Bridge settings with live verification badge",
         "• Added Scream, OAAT (Tune Bridge: 32-bit / 768 kHz PCM + Native DSD, bit-perfect hw:0,0 default), and Squeezelite endpoints with Web UI settings",
         "• Added real-time dual-core audio & IRQ isolation (Core 0 Ethernet vs dedicated audio core USB/I2S + ALSA MMAP / mlockall / SCHED_FIFO 85 for OAAT & CelMusper Transport)",
         "• CelMusper Transport now works as a normal independent toggle without forced page redirect",
         "• Fixed Roon Bridge 2.x startup and RAATServer memory exhaustion with selectable Web UI mode (Memory Fix / Uncompressed Raw PCM / Stock)",
         "• Added CelCast Streaming Volume Mode setting (default: Fixed / Bit-Perfect + DSD)",
         "• Added Wired Ethernet MTU setting under System Settings -> Network",
+        "• Fixed Static/DHCP DNS bug (clears stale static /etc/resolv.conf on switch to DHCP and applies edited DNS live when Static mode is already active)",
         "• Fixed OTA installer 30s CGI timeout on slow links / Windows Docker NAT and Static/DHCP switch starting stopped services",
         "• Easy rollback: check for updates from www.celaudio.com to restore official 5.1.0",
     ]
@@ -432,7 +506,7 @@ def build_variant(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build custom ARMv7 DAC 5.1.0 OTA firmware from source")
-    parser.add_argument("--build", default="2271", help="OTA server build number (default: 2271)")
+    parser.add_argument("--build", default="2272", help="OTA server build number (default: 2272)")
     parser.add_argument("--variant", choices=["both", "gdac", "dr70"], default="both", help="Which OTA variants to build (default: both)")
     parser.add_argument("--version", default="", help="Display version string")
     parser.add_argument("--stock-dir", default=str(DEFAULT_STOCK_DIR), help="Stock OTA cache directory")

@@ -114,12 +114,12 @@ def make_dirinfo(name: str, mode: int = 0o755) -> tarfile.TarInfo:
     return ti
 
 
-def patch_index_html(raw: bytes, build_id: str) -> bytes:
+def patch_index_html(raw: bytes, asset_ver: str) -> bytes:
     html = raw.decode("utf-8")
     if "custom-multiapp.js" not in html:
         inject = (
-            f'    <link rel="stylesheet" href="/assets/custom-multiapp.css?v={build_id}">\n'
-            f'    <script defer src="/assets/custom-multiapp.js?v={build_id}"></script>\n'
+            f'    <link rel="stylesheet" href="/assets/custom-multiapp.css?v={asset_ver}">\n'
+            f'    <script defer src="/assets/custom-multiapp.js?v={asset_ver}"></script>\n'
             "  </head>"
         )
         if "</head>" not in html:
@@ -128,9 +128,14 @@ def patch_index_html(raw: bytes, build_id: str) -> bytes:
     return html.encode("utf-8")
 
 
-def patch_vue_index_js(raw: bytes, build_id: str) -> bytes:
-    """Allow opening /celmusperos/apps/* and /player/* regardless of alsaOwner, and cache-bust AppSettings."""
+def patch_vue_index_js(raw: bytes, asset_ver: str) -> bytes:
+    """Allow opening /celmusperos/apps/* (including /celmusperos/apps/tune) and /player/*
+    regardless of alsaOwner, and cache-bust AppSettings."""
     text = raw.decode("utf-8")
+    route_target = 'path:"apps/:app(celmusper|celcast|roon)"'
+    if route_target not in text:
+        raise RuntimeError("Could not locate CelmusperosAppSettings route in vue6 index.js")
+    text = text.replace(route_target, 'path:"apps/:app(celmusper|celcast|roon|tune)"', 1)
     target = '"CelmusperosAppSettings"===e.name&&e.params.app!==a.alsaOwner'
     if target not in text:
         raise RuntimeError("Could not locate CelmusperosAppSettings guard in vue6 index.js")
@@ -140,23 +145,42 @@ def patch_vue_index_js(raw: bytes, build_id: str) -> bytes:
         text = text.replace(lock_target, "false", 1)
     text = text.replace(
         '"./AppSettings-IJer6Ze0.js"',
-        f'"./AppSettings-IJer6Ze0.js?v={build_id}"',
+        f'"./AppSettings-IJer6Ze0.js?v={asset_ver}"',
         1,
     )
     return text.encode("utf-8")
 
 
 def patch_vue_appsettings_js(raw: bytes) -> bytes:
-    """Allow AppSettings to render regardless of alsaOwner."""
+    """Allow AppSettings to render regardless of alsaOwner and host dedicated /celmusperos/apps/tune."""
     text = raw.decode("utf-8")
     target = "h=s(()=>b.alsaOwner===A.value)"
     if target not in text:
         raise RuntimeError("Could not locate alsaOwner guard in AppSettings.js")
-    return text.replace(target, "h=s(()=>!0)", 1).encode("utf-8")
+    text = text.replace(target, "h=s(()=>!0)", 1)
+
+    mount_target = '"CelmusperosAppSettings"!==g.name||"celmusper"===A.value||S.error||_.value||await k.replace("/celmusperos")'
+    if mount_target not in text:
+        raise RuntimeError("Could not locate AppSettings mount redirect guard in AppSettings.js")
+    text = text.replace(
+        mount_target,
+        '"CelmusperosAppSettings"!==g.name||"celmusper"===A.value||"tune"===A.value||S.error||_.value||await k.replace("/celmusperos")',
+        1,
+    )
+
+    render_target = '"celmusper"===A.value?(l(),m(n,{key:0})):(l(),o("div",y,['
+    if render_target not in text:
+        raise RuntimeError("Could not locate AppSettings render branch in AppSettings.js")
+    text = text.replace(
+        render_target,
+        '"celmusper"===A.value?(l(),m(n,{key:0})):"tune"===A.value?(l(),o("div",y,[])):(l(),o("div",y,[',
+        1,
+    )
+    return text.encode("utf-8")
 
 
 def patch_celmusperos_conf_default(raw: bytes) -> bytes:
-    """Default Roon Bridge to Disk mode and add Scream/OAAT/Roon-driver toggles."""
+    """Default Roon Bridge to Disk mode and add Tune Server, Scream, OAAT, Roon-driver & privacy toggles."""
     text = raw.decode("utf-8")
     text = text.replace("roon_bridge_position=1", "roon_bridge_position=0", 1)
     anchor = "hqplayer_naa=1"
@@ -164,22 +188,30 @@ def patch_celmusperos_conf_default(raw: bytes) -> bytes:
         text = text.replace(
             anchor,
             anchor
+            + "\n\n# Tune Server native music server (0=off, 1=on; position: 0=Disk, 1=RAM /tmp)\ntune_server=0\ntune_server_position=0"
             + "\n\n# Scream ALSA receiver (0=off, 1=on)\nscream=0"
             + "\n\n# OAAT / Tune Bridge endpoint (0=off, 1=on)\noaat=0"
             + "\n\n# Virtual ALSA host drivers loaded with Roon Server (0=off, 1=on)\nroon_oaat_driver=1\nroon_cmsp_driver=1"
-            + "\n\n# RAAT wire FLAC compression for remote endpoints (1=FLAC default, 0=Uncompressed Raw PCM)\nroon_raat_flac=1",
+            + "\n\n# RAAT wire FLAC compression for remote endpoints (1=FLAC default, 0=Uncompressed Raw PCM)\nroon_raat_flac=1"
+            + "\n\n# Block Roon telemetry, DeviceMap, Sentry & remote push backchannel (0=stock, 1=blocked)\nroon_block_telemetry=0",
             1,
         )
     return text.encode("utf-8")
 
 
 def patch_musicapps_all_start(raw: bytes) -> bytes:
-    """Auto-start Scream and OAAT on boot if enabled in celmusperos.conf."""
+    """Auto-start Tune Server, Scream, and OAAT on boot if enabled in celmusperos.conf."""
     text = raw.decode("utf-8")
     anchor = 'echo "Music applications restoration completed" >&2'
     if anchor not in text:
         raise RuntimeError("Could not locate completion anchor in musicapps_all_start.sh")
     inject = (
+        "# ========== Tune Server (native Rust server) ==========\n"
+        'TUNE_SERVER=$(get_celmusperos_value "tune_server")\n'
+        'if [ "$TUNE_SERVER" = "1" ] && [ -x "/musicapps/TuneServer/tune-server" ]; then\n'
+        "    cel_start tuneserver\n"
+        '    echo "  - Tune Server started" >&2\n'
+        "fi\n\n"
         "# ========== Scream (Virtual Network Sound Card) ==========\n"
         'SCREAM=$(get_celmusperos_value "scream")\n'
         'if [ "$SCREAM" = "1" ]; then\n'
@@ -197,6 +229,21 @@ def patch_musicapps_all_start(raw: bytes) -> bytes:
     return text.replace(anchor, inject, 1).encode("utf-8")
 
 
+def patch_celmusper_stop(raw: bytes) -> bytes:
+    """Ensure Tune Server (SQLite WAL flush), Scream, and OAAT stop cleanly on shutdown/reboot."""
+    text = raw.decode("utf-8")
+    anchor = "cel_stop minidlna"
+    if anchor not in text:
+        raise RuntimeError("Could not locate cel_stop minidlna anchor in celmusper_stop.sh")
+    inject = (
+        anchor
+        + "\ncel_stop tuneserver"
+        + "\ncel_stop scream"
+        + "\ncel_stop oaat"
+    )
+    return text.replace(anchor, inject, 1).encode("utf-8")
+
+
 def patch_s26_model_json(raw: bytes) -> bytes:
     """Enable native Qobuz Connect card in CelCast settings for S26."""
     text = raw.decode("utf-8")
@@ -204,8 +251,24 @@ def patch_s26_model_json(raw: bytes) -> bytes:
 
 
 def patch_staticnetwork_switch(raw: bytes) -> bytes:
-    """Only restart minidlna/celcast on IP change if they were actually running."""
+    """Fix two stock Static/DHCP switch bugs:
+    1. Only restart minidlna/celcast on IP change if they were actually running.
+    2. Tag static nameserver with '# <iface>' and clear /etc/resolv.conf when switching
+       back to DHCP so stale static DNS entries never stay pinned at line 1 until reboot."""
     text = raw.decode("utf-8")
+
+    static_dns_old = '            echo "nameserver ${dns}" > /etc/resolv.conf'
+    static_dns_new = '            echo "nameserver ${dns} # ${iface}" > /etc/resolv.conf'
+    if static_dns_old not in text:
+        raise RuntimeError("Could not locate static resolv.conf write in S26 staticnetwork_switch.sh")
+    text = text.replace(static_dns_old, static_dns_new, 1)
+
+    dhcp_clear_old = "            rm -f /run/net_ready\n            net_state_set \"$iface\" dhcp || exit 1"
+    dhcp_clear_new = "            rm -f /run/net_ready\n            : > /etc/resolv.conf\n            net_state_set \"$iface\" dhcp || exit 1"
+    if dhcp_clear_old not in text:
+        raise RuntimeError("Could not locate DHCP reset block in S26 staticnetwork_switch.sh")
+    text = text.replace(dhcp_clear_old, dhcp_clear_new, 1)
+
     old_block_1 = (
         "            cel_stop minidlna >/dev/null 2>&1\n"
         "            sleep 1\n"
@@ -227,6 +290,53 @@ def patch_staticnetwork_switch(raw: bytes) -> bytes:
         "                if cel_is_active celcast; then cel_restart celcast >/dev/null 2>&1; fi"
     )
     return text.replace(old_block_1, new_block_1, 1).replace(old_block_2, new_block_2, 1).encode("utf-8")
+
+
+def patch_staticnetwork_set(raw: bytes) -> bytes:
+    """Apply updated DNS (and changed IP/gateway) immediately when Static Network is already active."""
+    text = raw.decode("utf-8")
+    anchor = 'set_celmusperos_value "dns" "${DNS}"'
+    if anchor not in text:
+        raise RuntimeError("Could not locate dns save anchor in S26 staticnetwork_set.sh")
+    inject = (
+        anchor
+        + "\n\n"
+        + "# If Static Network is already active, apply updated DNS (and changed IP/gateway) live\n"
+        + "if [ -f /celmusper/sbin/utils/network_state.sh ]; then\n"
+        + "    . /celmusper/sbin/utils/network_state.sh\n"
+        + '    if [ "$(net_state_mode 2>/dev/null)" = "static" ]; then\n'
+        + "        _st_if=$(net_state_iface 2>/dev/null)\n"
+        + '        if [ -n "$_st_if" ]; then\n'
+        + '            echo "nameserver ${DNS} # ${_st_if}" > /etc/resolv.conf\n'
+        + "            cat > /etc/network/interfaces <<EOF2\n"
+        + "auto lo\n"
+        + "iface lo inet loopback\n\n"
+        + "auto ${_st_if}\n"
+        + "iface ${_st_if} inet static\n"
+        + "  address ${IP_ADDRESS}\n"
+        + "  netmask ${SUBNET_MASK:-255.255.255.0}\n"
+        + "  gateway ${GATEWAY}\n"
+        + "  pre-up /etc/network/nfs_check\n"
+        + "EOF2\n"
+        + "            _cur_cidr=$(ip -4 -o addr show dev \"$_st_if\" scope global 2>/dev/null | awk '{print $4; exit}')\n"
+        + "            _cur_gw=$(ip -4 route show default dev \"$_st_if\" 2>/dev/null | awk '{print $3; exit}')\n"
+        + '            if [ "$_cur_cidr" != "${IP_ADDRESS}/${NETMASK:-24}" ] || [ "$_cur_gw" != "${GATEWAY}" ]; then\n'
+        + "                (\n"
+        + "                    (\n"
+        + "                        exec </dev/null >/dev/null 2>&1\n"
+        + "                        sleep 1\n"
+        + '                        ip addr flush dev "$_st_if"\n'
+        + '                        ip addr add "${IP_ADDRESS}/${NETMASK:-24}" dev "$_st_if"\n'
+        + '                        ip link set "$_st_if" up\n'
+        + '                        ip route replace default via "${GATEWAY}" dev "$_st_if"\n'
+        + "                    ) &\n"
+        + "                ) &\n"
+        + "            fi\n"
+        + "        fi\n"
+        + "    fi\n"
+        + "fi"
+    )
+    return text.replace(anchor, inject, 1).encode("utf-8")
 
 
 def patch_celmusper_start(raw: bytes) -> bytes:
@@ -331,7 +441,8 @@ def patch_s26_cmt_script(raw: bytes) -> bytes:
 
 
 def patch_roonserver_init(raw: bytes) -> bytes:
-    """Conditionally load CMSP v2 and/or OAAT virtual ALSA host drivers and optional RAAT raw PCM flag into Roon Server."""
+    """Conditionally load CMSP v2 and/or OAAT virtual ALSA host drivers, optional RAAT raw PCM flag,
+    and optional telemetry/remote-push blocking CLI flags into Roon Server."""
     text = raw.decode("utf-8")
     anchor = "export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
     if anchor not in text:
@@ -340,10 +451,11 @@ def patch_roonserver_init(raw: bytes) -> bytes:
         anchor
         + "\n\n"
         + '_ROON_EXTRA_ARGS=""\n'
-        + "# Virtual ALSA host drivers and RAAT wire format for Roon Server (configurable via celmusperos.conf)\n"
+        + "# Virtual ALSA host drivers, RAAT wire format, and privacy flags for Roon Server (celmusperos.conf)\n"
         + 'if [ "$1" = start ] || [ "$1" = restart ]; then\n'
         + "    _roon_drv_flag() {\n"
         + '        _k="$1"\n'
+        + '        _def="${2:-1}"\n'
         + '        _v=""\n'
         + "        for _f in /musicapps/celmusper/etc/celmusperos.conf /celmusper/etc.default/celmusperos.conf; do\n"
         + '            if [ -f "$_f" ]; then\n'
@@ -351,13 +463,17 @@ def patch_roonserver_init(raw: bytes) -> bytes:
         + '                [ -n "$_v" ] && break\n'
         + "            fi\n"
         + "        done\n"
-        + '        echo "${_v:-1}"\n'
+        + '        echo "${_v:-$_def}"\n'
         + "    }\n"
-        + "    _EN_OAAT=$(_roon_drv_flag roon_oaat_driver)\n"
-        + "    _EN_CMSP=$(_roon_drv_flag roon_cmsp_driver)\n"
-        + "    _EN_RAAT_FLAC=$(_roon_drv_flag roon_raat_flac)\n"
+        + "    _EN_OAAT=$(_roon_drv_flag roon_oaat_driver 1)\n"
+        + "    _EN_CMSP=$(_roon_drv_flag roon_cmsp_driver 1)\n"
+        + "    _EN_RAAT_FLAC=$(_roon_drv_flag roon_raat_flac 1)\n"
+        + "    _EN_BLOCK_TEL=$(_roon_drv_flag roon_block_telemetry 0)\n"
         + '    if [ "$_EN_RAAT_FLAC" = "0" ]; then\n'
-        + '        _ROON_EXTRA_ARGS="-bit:roon.broker.raat_flac=false"\n'
+        + '        _ROON_EXTRA_ARGS="${_ROON_EXTRA_ARGS:+${_ROON_EXTRA_ARGS} }-bit:roon.broker.raat_flac=false"\n'
+        + "    fi\n"
+        + '    if [ "$_EN_BLOCK_TEL" = "1" ]; then\n'
+        + '        _ROON_EXTRA_ARGS="${_ROON_EXTRA_ARGS:+${_ROON_EXTRA_ARGS} }-nopush=1 -bit:roon.broker.appliance.sentry.dsn=null -devicemapserver=http://127.0.0.1:1/ -eventservice=http://127.0.0.1:1/"\n'
         + "    fi\n"
         + '    _CUSTOM_RAAT_PRELOAD=""\n'
         + '    if [ "$_EN_CMSP" = "1" ] && [ -f /usr/lib/alsa-lib/libasound_module_pcm_cmsp.so ]; then\n'
@@ -377,7 +493,7 @@ def patch_roonserver_init(raw: bytes) -> bytes:
         + '        _CUSTOM_RAAT_PRELOAD="${_CUSTOM_RAAT_PRELOAD:+${_CUSTOM_RAAT_PRELOAD}:}/usr/lib/alsa-lib/libasound_module_pcm_oaat.so"\n'
         + "    fi\n"
         + '    [ -n "$_CUSTOM_RAAT_PRELOAD" ] && export LD_PRELOAD="${_CUSTOM_RAAT_PRELOAD}${LD_PRELOAD:+:$LD_PRELOAD}"\n'
-        + "    unset _CUSTOM_RAAT_PRELOAD _EN_OAAT _EN_CMSP _EN_RAAT_FLAC\n"
+        + "    unset _CUSTOM_RAAT_PRELOAD _EN_OAAT _EN_CMSP _EN_RAAT_FLAC _EN_BLOCK_TEL\n"
         + "fi"
     )
     text = text.replace(anchor, inject, 1)
@@ -391,6 +507,29 @@ def patch_roonserver_init(raw: bytes) -> bytes:
         1,
     )
     return text.encode("utf-8")
+
+
+def patch_s26_roonbridge_init(raw: bytes) -> bytes:
+    """Optionally pass Roon telemetry/remote-push blocking CLI flags to S26 RoonBridge."""
+    text = raw.decode("utf-8")
+    launch_target = '    nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS >>"$LOGFILE" 2>&1 &'
+    if launch_target not in text:
+        raise RuntimeError("Could not locate DAEMON_EXECUTABLE launch line in S26 roonbridge init script")
+    launch_replacement = (
+        '    _RB_EXTRA_OPTS=""\n'
+        '    _RB_BT=""\n'
+        "    for _f in /musicapps/celmusper/etc/celmusperos.conf /celmusper/etc.default/celmusperos.conf; do\n"
+        '        if [ -f "$_f" ]; then\n'
+        "            _RB_BT=$(sed -n 's/^[[:space:]]*roon_block_telemetry[[:space:]]*=[[:space:]]*\\([01]\\)[[:space:]]*$/\\1/p' \"$_f\" | tail -n 1)\n"
+        '            [ -n "$_RB_BT" ] && break\n'
+        "        fi\n"
+        "    done\n"
+        '    if [ "$_RB_BT" = "1" ]; then\n'
+        '        _RB_EXTRA_OPTS="-nopush=1 -devicemapserver=http://127.0.0.1:1/"\n'
+        "    fi\n"
+        '    nohup "$DAEMON_EXECUTABLE" $DAEMON_OPTIONS $_RB_EXTRA_OPTS >>"$LOGFILE" 2>&1 &'
+    )
+    return text.replace(launch_target, launch_replacement, 1).encode("utf-8")
 
 
 def patch_install_sh(raw: bytes, rootfs_build: str, ota_build: str) -> bytes:
@@ -495,7 +634,7 @@ def stream_repack_rootfs(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build custom S26 6.0.0 OTA firmware from source")
-    parser.add_argument("--build", default="2280", help="OTA server build number (default: 2280)")
+    parser.add_argument("--build", default="2281", help="OTA server build number (default: 2281)")
     parser.add_argument(
         "--rootfs-build",
         default="2272",
@@ -532,6 +671,12 @@ def main() -> int:
     print(f"  Version:      {version_str}")
     print(f"  Output dir:   {s26_dir}")
 
+    asset_hash = hashlib.sha256(
+        (OVERLAY_DIR / "celmusper/share/celmusper/vue6/assets/custom-multiapp.js").read_bytes()
+        + (OVERLAY_DIR / "celmusper/share/celmusper/vue6/assets/custom-multiapp.css").read_bytes()
+    ).hexdigest()[:8]
+    asset_ver = f"{args.build}-{asset_hash}"
+
     replacements = {
         "./celmusper/etc.default/build": (f"{args.rootfs_build}\n".encode("utf-8"), 0o644),
         "./celmusper/etc.default/version": (f"{version_str}\n".encode("utf-8"), 0o644),
@@ -541,20 +686,26 @@ def main() -> int:
         ),
     }
     transforms = {
-        "./celmusper/share/celmusper/vue6/index.html": lambda raw: patch_index_html(raw, args.build),
-        "./celmusper/share/celmusper/vue6/assets/index-Bd-ksP-M.js": lambda raw: patch_vue_index_js(raw, args.build),
+        "./celmusper/share/celmusper/vue6/index.html": lambda raw: patch_index_html(raw, asset_ver),
+        "./celmusper/share/celmusper/vue6/assets/index-Bd-ksP-M.js": lambda raw: patch_vue_index_js(raw, asset_ver),
         "./celmusper/share/celmusper/vue6/assets/AppSettings-IJer6Ze0.js": patch_vue_appsettings_js,
         "./celmusper/etc.default/celmusperos.conf": patch_celmusperos_conf_default,
         "./celmusper/etc.default/models_json/s26_gen1_default.json": patch_s26_model_json,
         "./celmusper/sbin/utils/musicapps_all_start.sh": patch_musicapps_all_start,
         "./celmusper/sbin/home/staticnetwork_switch.sh": patch_staticnetwork_switch,
+        "./celmusper/sbin/system/staticnetwork_set.sh": patch_staticnetwork_set,
         "./celmusper/sbin/startup/celmusper_start.sh": patch_celmusper_start,
+        "./celmusper/sbin/startup/celmusper_stop.sh": patch_celmusper_stop,
         "./etc/init.d/celmusper": patch_celmusper_init,
         "./etc/init.d/cmt": patch_s26_cmt_script,
         "./celmusper/etc.default/init.d/cmt": patch_s26_cmt_script,
         "./celmusper/sbin/transport/start.sh": patch_s26_cmt_script,
         "./etc/init.d/roonserver": patch_roonserver_init,
         "./etc/init.d/roonserverram": patch_roonserver_init,
+        "./celmusper/etc.default/init.d/roonserver": patch_roonserver_init,
+        "./celmusper/etc.default/init.d/roonserverram": patch_roonserver_init,
+        "./etc/init.d/roonbridge": patch_s26_roonbridge_init,
+        "./celmusper/etc.default/init.d/roonbridge": patch_s26_roonbridge_init,
     }
     additions = [
         ("./celmusper/bin/scream", (bins_dir / "scream").read_bytes(), 0o755),
@@ -564,11 +715,14 @@ def main() -> int:
         ("./usr/lib/alsa-lib/libasound_module_pcm_cmsp.so", (bins_dir / "libasound_module_pcm_cmsp.so").read_bytes(), 0o755),
         ("./celmusper/etc.default/oaat_driver.toml", (OVERLAY_DIR / "celmusper/etc.default/oaat_driver.toml").read_bytes(), 0o644),
         ("./celmusper/etc.default/cmsp_driver.toml", (OVERLAY_DIR / "celmusper/etc.default/cmsp_driver.toml").read_bytes(), 0o644),
+        ("./celmusper/etc.default/tuneserver.conf", (OVERLAY_DIR / "celmusper/etc.default/tuneserver.conf").read_bytes(), 0o644),
         ("./etc/alsa/conf.d/99-oaat-cmsp.conf", (OVERLAY_DIR / "etc/alsa/conf.d/99-oaat-cmsp.conf").read_bytes(), 0o644),
         ("./etc/init.d/scream", (OVERLAY_DIR / "etc/init.d/scream").read_bytes(), 0o755),
         ("./etc/init.d/oaat", (OVERLAY_DIR / "etc/init.d/oaat").read_bytes(), 0o755),
+        ("./etc/init.d/tuneserver", (OVERLAY_DIR / "etc/init.d/tuneserver").read_bytes(), 0o755),
         ("./celmusper/sbin/utils/rt_audio_tune.sh", (OVERLAY_DIR / "celmusper/sbin/utils/rt_audio_tune.sh").read_bytes(), 0o755),
         ("./celmusper/sbin/home/multiapp_ctl.sh", (OVERLAY_DIR / "celmusper/sbin/home/multiapp_ctl.sh").read_bytes(), 0o755),
+        ("./celmusper/sbin/home/tuneserver_ctl.sh", (OVERLAY_DIR / "celmusper/sbin/home/tuneserver_ctl.sh").read_bytes(), 0o755),
         ("./celmusper/sbin/home/wired_mtu_ctl.sh", (OVERLAY_DIR / "celmusper/sbin/home/wired_mtu_ctl.sh").read_bytes(), 0o755),
         ("./celmusper/sbin/home/endpoint_extra_ctl.sh", (OVERLAY_DIR / "celmusper/sbin/home/endpoint_extra_ctl.sh").read_bytes(), 0o755),
         ("./celmusper/share/celmusper/vue6/assets/custom-multiapp.js", (OVERLAY_DIR / "celmusper/share/celmusper/vue6/assets/custom-multiapp.js").read_bytes(), 0o644),
@@ -602,17 +756,20 @@ def main() -> int:
     (s26_dir / "musicapps_version").write_text("3\n", encoding="utf-8")
 
     features = [
+        "• Added native Tune Server support (NO Docker): on-device SHA-256 verified Install/Update (Standard & Diretta editions + offline tarball install), live Disk <-> RAM (/tmp) switching, configurable TuneData & TuneBackups, online SQLite Backup/Restore, DB Reset, Rescan & Web UI (:8888)",
+        "• Added opt-in Roon Telemetry & Remote-Push Privacy toggle (-nopush=1, disable Sentry, DeviceMap & 60s event analytics) for both Roon Server and Roon Bridge",
         "• Fixed CelMusper Player Native DSD Direct playback on USB / I2S DACs",
         "• Built-in Roon Server virtual ALSA host drivers for remote OAAT and CMSP v2 endpoints + Web UI toggle for Uncompressed Raw PCM RAAT streaming",
         "• Added real-time core-affinity & IRQ isolation (Core 0 NIC vs dedicated audio core) for S26 OAAT & CelMusper Transport endpoints",
-        "• Separate independent toggles for all 9 services (including Scream and OAAT with bit-perfect hw:0,0 default)",
+        "• Separate independent toggles for all 10 services (including Tune Server, Scream, and OAAT with bit-perfect hw:0,0 default)",
         "• Bundled open-source Scream (ALSA) and OAAT (Tune Bridge v0.2.9) with inline Web UI configuration",
         "• Enabled Qobuz Connect in CelCast Settings",
         "• Live no-reboot Roon Server Disk <-> RAM switching",
         "• Direct access to service settings pages regardless of active app",
-        "• Enabled services automatically persist and restart after reboot",
+        "• Enabled services automatically persist and restart after reboot (with graceful shutdown WAL flush)",
         "• Added Wired Ethernet MTU configuration under Network settings",
         "• Default Roon Bridge to Disk mode so updates survive reboots",
+        "• Fixed Static/DHCP DNS bug (clears stale static /etc/resolv.conf on switch to DHCP and applies edited DNS live when Static mode is already active)",
         "• Fixed OTA installer 30s CGI timeout on slow links / Windows Docker NAT and Static/DHCP switch starting stopped services",
         "• Easy rollback: check for updates from www.celaudio.com to restore official 6.0.0",
     ]

@@ -38,28 +38,30 @@ gus-custom-firmware/
 
 ## What's Included
 
-### S26 (`s26/`, based on official 6.0.0 build `2273` → custom `2280`)
+### S26 (`s26/`, based on official 6.0.0 build `2273` → custom `2281`)
+- **Native Tune Server support (NO Docker)** — adds an independent **Tune Server** toggle and a dedicated settings page (`/celmusperos/apps/tune`) with on-device SHA-256 verified **Install / Update** directly from `download.tune.audio` (Standard & Diretta x86_64 builds, plus offline `.tar.gz` install from `disk0`), live no-reboot **Disk (`/musicapps/TuneServer`) ↔ RAM (`/tmp/TuneServer`)** switching, configurable `TuneData` & `TuneBackups` paths, online WAL-safe `sqlite3` **Backup / Restore**, **Initialize / Reset DB**, **Rescan Library**, log viewer, and direct **`Open UI (:8888) ↗`** link. Zero proprietary Tune binaries are bundled into the firmware.
+- **Roon Telemetry & Remote-Push Privacy Control** — opt-in toggle under **Roon Server** settings (`/celmusperos/apps/roon`) passing Roon's built-in CLI flags (`-nopush=1`, Sentry disabled, DeviceMap & 60s event analytics diverted to loopback) to both **Roon Server** and **Roon Bridge** with live `/proc/<pid>/cmdline` verification.
 - **CelMusper Player Native DSD Direct fix** (`s26/src/fix_stream0_dsd.c` → `libfix_stream0_dsd.so`) — fixes DSD Direct (Native) playback on USB / I2S DACs where Linux prints `Format: SPECIAL DSD_U32_BE` in `/proc/asound/cardN/stream0`.
 - **Built-in Roon Server virtual ALSA drivers for OAAT & CMSP v2 + Uncompressed RAAT toggle** — compiled from source (`itsnein/oaat-alsa-driver` from Git + in-repo `cmsp-alsa-driver/`), allowing Roon to stream bit-perfect PCM (up to 768 kHz) and Native DSD (up to DSD512) directly to remote OAAT and CMSP v2 (`celmusper-transport`) endpoints. Individually configurable under Roon Server settings (`/celmusperos/apps/roon`), alongside a **RAAT Wire FLAC / Uncompressed Raw PCM** toggle (`-bit:roon.broker.raat_flac=false`); discovered endpoints appear dynamically via mDNS when online and hide automatically when offline.
 - **Real-time core-affinity & IRQ isolation for S26 endpoints** (`rt_audio_tune.sh` + patched `tune-bridge` v0.2.9 + `cmt` tuning) — splits NIC IRQs onto Core 0 and USB/I2S audio IRQs + `SCHED_FIFO` ALSA MMAP playback onto the dedicated audio core when using S26 as an OAAT or CMSP endpoint.
-- **Independent toggles for all 9 services** (including bundled **Scream** ALSA receiver and **OAAT / Tune Bridge v0.2.9** with bit-perfect `hw:0,0` default) with expandable inline `>` Web UI configuration drawers.
+- **Independent toggles for all 10 services** (including **Tune Server**, bundled **Scream** ALSA receiver, and **OAAT / Tune Bridge v0.2.9** with bit-perfect `hw:0,0` default) with expandable inline `>` Web UI configuration drawers.
 - **Qobuz Connect** enabled in CelCast Settings.
 - **Live no-reboot Roon Server Disk ↔ RAM switching** (copies/frees `/celmusper/RoonServer` with tmpfs space checks and restarts Roon automatically).
 - **Direct access to settings sub-pages** regardless of active service.
-- **Post-reboot service persistence** (`musicapps_all_start.sh` restored on boot) and **Roon Bridge Disk mode default** (`roon_bridge_position=0`).
+- **Post-reboot service persistence & clean shutdown** (`musicapps_all_start.sh` restored on boot; graceful stops for Tune Server SQLite WAL flush, Scream, and OAAT on shutdown) and **Roon Bridge Disk mode default** (`roon_bridge_position=0`).
 - **Wired Ethernet MTU configuration** under Network settings (`1500` / `4096` / `9000` + custom `1280–9000`).
-- **Static/DHCP network switch fix** (no longer starts stopped services on IP change).
+- **Static/DHCP network & DNS fixes** (clears stale static `/etc/resolv.conf` when switching back to DHCP, applies edited DNS/IP live when Static Network is already active, and no longer starts stopped services on IP change).
 - **1-Click Official Rollback** (inner rootfs build `2272 < 2273`).
 
-### ARMv7 DAC Bridges (`dac/`, based on official 5.1.0 build `2267` → custom `2271`)
+### ARMv7 DAC Bridges (`dac/`, based on official 5.1.0 build `2267` → custom `2272`)
 Supports **R30** *(live-verified)*, **X30**, **R26II**, **X26III**, **DR70**, and **DR80** (all 6 share byte-for-byte identical official 5.1.0 rootfs):
 - **Independent toggles for all 7 receivers** including bundled **Scream**, **OAAT (`tune-bridge` v0.2.9, bit-perfect `hw:0,0` default)**, and **Squeezelite** (LMS / Lyrion / Daphile, ALSA + DSD + static FLAC/Vorbis/MAD codecs) with inline Web UI settings.
 - **Real-time dual-core audio & IRQ isolation** (`rt_audio_tune.sh` + `oaat-rt-affinity.patch` + `cmt` tuning) — isolates `eth0` interrupts on Core 0 and USB/I2S DAC interrupts (`SCHED_FIFO 90`) + `mlockall` / ALSA `MMAP` playback (`SCHED_FIFO 85`) on Core 1.
 - **CelMusper Transport (CMT) as a normal independent toggle** — no longer stops other receivers or hijacks the Web UI into a full-screen takeover.
-- **Roon Bridge 2.x (.NET 8 + RAAT) startup, memory-exhaustion fix & Raw PCM mode UI** (`dac/src/raat_memfix.c` → `libraat_memfix.so` + `.NET 8` / `glibc` memory caps in `/etc/init.d/roonbridge`) — selectable in the Web UI between **Memory Fix**, **Memory Fix + Uncompressed Raw PCM** (`RAAT_DISABLE_WIRE_FLAC=1`), and **Stock**, plus installed Roon Bridge version badge on the home screen.
+- **Roon Bridge 2.x (.NET 8 + RAAT) startup, memory-exhaustion fix, Raw PCM mode & Telemetry Privacy UI** (`dac/src/raat_memfix.c` → `libraat_memfix.so` + `.NET 8` / `glibc` memory caps in `/etc/init.d/roonbridge`) — selectable in the Web UI between **Memory Fix**, **Memory Fix + Uncompressed Raw PCM** (`RAAT_DISABLE_WIRE_FLAC=1`), and **Stock**, plus an opt-in **Block Roon Telemetry & Remote Push** toggle (`-nopush=1 -devicemapserver=http://127.0.0.1:1/`) with live verification badge.
 - **CelCast Streaming Volume Mode UI** (defaults to `Fixed` for bit-perfect PCM & Native DSD).
 - **Wired Ethernet MTU setting (`eth0`)** under System Settings → Network.
-- **Static/DHCP network switch fix**.
+- **Static/DHCP network & DNS fixes** (clears stale static `/etc/resolv.conf` on switch to DHCP, applies edited DNS/IP live when Static Network is already active, and no longer starts stopped services).
 - **1-Click Official Rollback** (inner rootfs build `2266 < 2267` for R30/X30/R26II/X26III/DR80, and `999 < 1000` for DR70).
 
 ### Standalone Linux Host Drivers & Protocol Docs
@@ -90,8 +92,8 @@ cd gus-custom-firmware
 This automatically:
 1. Compiles `scream`, `tune-bridge` (`v0.2.9`), `libasound_module_pcm_oaat.so` (cloned from `itsnein/oaat-alsa-driver`), `libasound_module_pcm_cmsp.so` (from `cmsp-alsa-driver/`), and `libfix_stream0_dsd.so` (from `s26/src/fix_stream0_dsd.c`) for `x86_64` Linux inside Docker.
 2. Downloads official stock `6.0.0` (`build 2273`) and verifies its pinned SHA-512 checksums.
-3. Applies our text patches & overlays into `dist/s26-custom-build2280/firmware/S26/`.
-4. Generates a byte-for-byte audit report at `dist/s26-custom-build2280/diff_report.html`.
+3. Applies our text patches & overlays into `dist/s26-custom-build2281/firmware/S26/`.
+4. Generates a byte-for-byte audit report at `dist/s26-custom-build2281/diff_report.html`.
 
 ### Build for ARMv7 DACs (Example: R30 — also covers X30, R26II, X26III, DR70, DR80)
 ```bash
@@ -100,8 +102,8 @@ This automatically:
 This automatically:
 1. Cross-compiles `scream`, `squeezelite`, `tune-bridge` (`v0.2.9`), and `libraat_memfix.so` (from `dac/src/raat_memfix.c`) for `armv7hf` Linux inside Docker.
 2. Downloads official stock `5.1.0` (`build 2267`) and verifies its pinned SHA-512 checksums.
-3. Builds both `firmware/GDAC` (R30 / X30 / R26II / X26III / DR80, inner build `2266`) and `firmware/DR70` (inner build `999`) inside a clean Linux SquashFS container into `dist/dac-custom-build2271/`.
-4. Generates a byte-for-byte audit report at `dist/dac-custom-build2271/diff_report.html`.
+3. Builds both `firmware/GDAC` (R30 / X30 / R26II / X26III / DR80, inner build `2266`) and `firmware/DR70` (inner build `999`) inside a clean Linux SquashFS container into `dist/dac-custom-build2272/`.
+4. Generates a byte-for-byte audit report at `dist/dac-custom-build2272/diff_report.html`.
 
 ### Build Both & Optional Flags
 ```bash
@@ -125,7 +127,7 @@ This automatically:
 
 1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
    ```bash
-   cd dist/s26-custom-build2280
+   cd dist/s26-custom-build2281
    ```
    - **macOS / Linux:**
      ```bash
@@ -139,7 +141,7 @@ This automatically:
    Quick sanity check:
    ```bash
    curl "http://localhost/firmware/S26/build?selftest=1"
-   # Expected output: 2280 (on Windows PowerShell use: curl.exe)
+   # Expected output: 2281 (on Windows PowerShell use: curl.exe)
    ```
 
 2. **Point S26's temporary DNS to your PC/Mac:**
@@ -148,7 +150,7 @@ This automatically:
 
 3. **Run the upgrade in the S26 Web UI:**
    - Go to **System Upgrade → Check for Update**.
-   - Confirm it shows **`6.0.0-custom-public (build 2280)`** and review the release notes.
+   - Confirm it shows **`6.0.0-custom-public (build 2281)`** and review the release notes.
    - Click **Upgrade** → wait for **Upgrade Complete** → click **Reboot**.
 
 4. **Stop Docker:**
@@ -162,7 +164,7 @@ This automatically:
 
 1. **Start the local OTA + DNS server** (replace `192.168.1.50` with your PC/Mac's LAN IP):
    ```bash
-   cd dist/dac-custom-build2271
+   cd dist/dac-custom-build2272
    ```
    - **macOS / Linux:**
      ```bash
@@ -175,7 +177,7 @@ This automatically:
    Quick sanity check (works for `R30`, `X30`, `R26II`, `X26III`, `DR70`, `DR80`):
    ```bash
    curl "http://localhost/firmware/R30/build?selftest=1"
-   # Expected output: 2271
+   # Expected output: 2272
    ```
 
 2. **Point R30's temporary DNS to your PC/Mac:**
@@ -184,7 +186,7 @@ This automatically:
 
 3. **Run the upgrade in the R30 Web UI:**
    - Go to **System Settings → System → System Upgrade → Check for Update**.
-   - Confirm it shows **`5.1.0-custom-public (build 2271)`**.
+   - Confirm it shows **`5.1.0-custom-public (build 2272)`**.
    - Click **Upgrade** → wait for **Completed** → click **Reboot**.
 
 4. **Stop Docker:**

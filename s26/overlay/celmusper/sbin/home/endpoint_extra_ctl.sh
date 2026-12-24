@@ -8,7 +8,7 @@
 #   {"op":"save_scream","device":"hw:0,0","mode":"multicast","group":"239.255.77.77","port":"4010","latency":"50","iface":"eno1"}
 #   {"op":"save_oaat","name":"Gustard S26","audio_device":"hw:CARD=Output,DEV=0","dsd":"0","port":"9740"}
 #   {"op":"get_roon_drivers"}
-#   {"op":"save_roon_drivers","oaat_driver":"1|0","cmsp_driver":"1|0","raat_flac":"1|0"}
+#   {"op":"save_roon_drivers","oaat_driver":"1|0","cmsp_driver":"1|0","raat_flac":"1|0","block_telemetry":"0|1"}
 
 source "/celmusper/sbin/utils/platform_utils.sh"
 source "/celmusper/sbin/utils/json_utils.sh"
@@ -83,19 +83,27 @@ read_roon_drivers_state() {
     rd_oaat_en=$(get_celmusperos_value "roon_oaat_driver")
     rd_cmsp_en=$(get_celmusperos_value "roon_cmsp_driver")
     rd_raat_flac=$(get_celmusperos_value "roon_raat_flac")
+    rd_block_tel=$(get_celmusperos_value "roon_block_telemetry")
     [ "$rd_oaat_en" != "0" ] && rd_oaat_en="1"
     [ "$rd_cmsp_en" != "0" ] && rd_cmsp_en="1"
     [ "$rd_raat_flac" != "0" ] && rd_raat_flac="1"
+    [ "$rd_block_tel" = "1" ] || rd_block_tel="0"
 
     rd_roon_running="false"
     if cel_is_active roonserver || cel_is_active roonserverram; then
         rd_roon_running="true"
     fi
+    rd_rb_running="false"
+    if cel_is_active roonbridge; then
+        rd_rb_running="true"
+    fi
 
     rd_oaat_loaded="false"
     rd_cmsp_loaded="false"
     rd_raat_flac_disabled="false"
-    if [ "$rd_roon_running" = "true" ]; then
+    rd_tel_blocked_live="false"
+    rd_rb_tel_blocked_live="false"
+    if [ "$rd_roon_running" = "true" ] || [ "$rd_rb_running" = "true" ]; then
         local cfile pid cmd
         for cfile in /proc/[0-9]*/cmdline; do
             [ -r "$cfile" ] || continue
@@ -115,6 +123,18 @@ read_roon_drivers_state() {
                             rd_raat_flac_disabled="true"
                             ;;
                     esac
+                    case "$cmd" in
+                        *"-nopush=1"*)
+                            rd_tel_blocked_live="true"
+                            ;;
+                    esac
+                    ;;
+                *"RoonBridgeHelper"*|*"/RoonBridge/"*)
+                    case "$cmd" in
+                        *"-nopush=1"*)
+                            rd_rb_tel_blocked_live="true"
+                            ;;
+                    esac
                     ;;
             esac
         done
@@ -132,10 +152,14 @@ emit_roon_drivers() {
     "oaat_enabled": "${rd_oaat_en}",
     "cmsp_enabled": "${rd_cmsp_en}",
     "raat_flac_enabled": "${rd_raat_flac}",
+    "block_telemetry": "${rd_block_tel}",
     "roon_running": ${rd_roon_running},
+    "roon_bridge_running": ${rd_rb_running},
     "oaat_loaded": ${rd_oaat_loaded},
     "cmsp_loaded": ${rd_cmsp_loaded},
-    "raat_flac_disabled_live": ${rd_raat_flac_disabled}
+    "raat_flac_disabled_live": ${rd_raat_flac_disabled},
+    "telemetry_blocked_live": ${rd_tel_blocked_live},
+    "roon_bridge_telemetry_blocked_live": ${rd_rb_tel_blocked_live}
   }
 }
 EOF
@@ -351,48 +375,56 @@ EOF
         n_oaat=$(sanitize_val "$(get_json_value "$JSON_INPUT" "oaat_driver")")
         n_cmsp=$(sanitize_val "$(get_json_value "$JSON_INPUT" "cmsp_driver")")
         n_raat_flac=$(sanitize_val "$(get_json_value "$JSON_INPUT" "raat_flac")")
+        n_block_tel=$(sanitize_val "$(get_json_value "$JSON_INPUT" "block_telemetry")")
         [ "$n_oaat" != "0" ] && n_oaat="1"
         [ "$n_cmsp" != "0" ] && n_cmsp="1"
         if [ -z "$n_raat_flac" ]; then
             n_raat_flac=$(get_celmusperos_value "roon_raat_flac")
         fi
         [ "$n_raat_flac" != "0" ] && n_raat_flac="1"
+        if [ -z "$n_block_tel" ]; then
+            n_block_tel=$(get_celmusperos_value "roon_block_telemetry")
+        fi
+        [ "$n_block_tel" = "1" ] || n_block_tel="0"
 
         set_celmusperos_value "roon_oaat_driver" "$n_oaat"
         set_celmusperos_value "roon_cmsp_driver" "$n_cmsp"
         set_celmusperos_value "roon_raat_flac" "$n_raat_flac"
+        set_celmusperos_value "roon_block_telemetry" "$n_block_tel"
         sync
 
+        restarted_parts=""
         if cel_is_active roonserverram; then
             cel_restart roonserverram >/dev/null 2>&1
-            for _i in 1 2 3 4 5 6; do
-                sleep 1
-                read_roon_drivers_state
-                if [ "$rd_roon_running" = "true" ]; then
-                    if { { [ "$n_oaat" = "1" ] && [ "$rd_oaat_loaded" = "true" ]; } || { [ "$n_oaat" = "0" ] && [ "$rd_oaat_loaded" = "false" ]; }; } && \
-                       { { [ "$n_cmsp" = "1" ] && [ "$rd_cmsp_loaded" = "true" ]; } || { [ "$n_cmsp" = "0" ] && [ "$rd_cmsp_loaded" = "false" ]; }; } && \
-                       { { [ "$n_raat_flac" = "0" ] && [ "$rd_raat_flac_disabled" = "true" ]; } || { [ "$n_raat_flac" = "1" ] && [ "$rd_raat_flac_disabled" = "false" ]; }; }; then
-                        break
-                    fi
-                fi
-            done
-            emit_roon_drivers true "Saved and restarted Roon Server (RAM mode)"
+            restarted_parts="Roon Server (RAM mode)"
         elif cel_is_active roonserver; then
             cel_restart roonserver >/dev/null 2>&1
+            restarted_parts="Roon Server"
+        fi
+        if cel_is_active roonbridge; then
+            cel_restart roonbridge >/dev/null 2>&1
+            restarted_parts="${restarted_parts:+${restarted_parts} & }Roon Bridge"
+        fi
+
+        if [ -n "$restarted_parts" ]; then
             for _i in 1 2 3 4 5 6; do
                 sleep 1
                 read_roon_drivers_state
+                _ok=1
                 if [ "$rd_roon_running" = "true" ]; then
-                    if { { [ "$n_oaat" = "1" ] && [ "$rd_oaat_loaded" = "true" ]; } || { [ "$n_oaat" = "0" ] && [ "$rd_oaat_loaded" = "false" ]; }; } && \
-                       { { [ "$n_cmsp" = "1" ] && [ "$rd_cmsp_loaded" = "true" ]; } || { [ "$n_cmsp" = "0" ] && [ "$rd_cmsp_loaded" = "false" ]; }; } && \
-                       { { [ "$n_raat_flac" = "0" ] && [ "$rd_raat_flac_disabled" = "true" ]; } || { [ "$n_raat_flac" = "1" ] && [ "$rd_raat_flac_disabled" = "false" ]; }; }; then
-                        break
-                    fi
+                    { { [ "$n_oaat" = "1" ] && [ "$rd_oaat_loaded" = "true" ]; } || { [ "$n_oaat" = "0" ] && [ "$rd_oaat_loaded" = "false" ]; }; } || _ok=0
+                    { { [ "$n_cmsp" = "1" ] && [ "$rd_cmsp_loaded" = "true" ]; } || { [ "$n_cmsp" = "0" ] && [ "$rd_cmsp_loaded" = "false" ]; }; } || _ok=0
+                    { { [ "$n_raat_flac" = "0" ] && [ "$rd_raat_flac_disabled" = "true" ]; } || { [ "$n_raat_flac" = "1" ] && [ "$rd_raat_flac_disabled" = "false" ]; }; } || _ok=0
+                    { { [ "$n_block_tel" = "1" ] && [ "$rd_tel_blocked_live" = "true" ]; } || { [ "$n_block_tel" = "0" ] && [ "$rd_tel_blocked_live" = "false" ]; }; } || _ok=0
                 fi
+                if [ "$rd_rb_running" = "true" ]; then
+                    { { [ "$n_block_tel" = "1" ] && [ "$rd_rb_tel_blocked_live" = "true" ]; } || { [ "$n_block_tel" = "0" ] && [ "$rd_rb_tel_blocked_live" = "false" ]; }; } || _ok=0
+                fi
+                [ "$_ok" -eq 1 ] && break
             done
-            emit_roon_drivers true "Saved and restarted Roon Server"
+            emit_roon_drivers true "Saved and restarted ${restarted_parts}"
         else
-            emit_roon_drivers true "Saved (will apply when Roon Server starts)"
+            emit_roon_drivers true "Saved (will apply when Roon starts)"
         fi
         ;;
     *)

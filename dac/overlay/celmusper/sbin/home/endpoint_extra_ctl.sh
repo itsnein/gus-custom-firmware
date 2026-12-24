@@ -199,6 +199,7 @@ build_oaat_devices_json() {
 
 read_roonbridge_conf() {
     rb_mode="memfix"
+    rb_block_tel="0"
     if [ -f "$ROONBRIDGE_CONF" ]; then
         while IFS='=' read -r k v; do
             k="${k%%#*}"; k="${k//[[:space:]]/}"
@@ -210,14 +211,19 @@ read_roonbridge_conf() {
                         memfix|memfix_raw_pcm|stock) rb_mode="$v" ;;
                     esac
                     ;;
+                block_telemetry)
+                    [ "$v" = "1" ] && rb_block_tel="1" || rb_block_tel="0"
+                    ;;
             esac
         done < "$ROONBRIDGE_CONF"
     fi
 
     rb_running="false"
     rb_raat_seen="false"
+    rb_helper_seen="false"
     rb_memfix_loaded="false"
     rb_raw_pcm_active="false"
+    rb_tel_blocked_live="false"
     if cel_is_active roonbridge; then
         rb_running="true"
         local cfile pid cmd
@@ -235,6 +241,14 @@ read_roonbridge_conf() {
                             rb_raw_pcm_active="true"
                         fi
                     fi
+                    ;;
+                *"RoonBridgeHelper"*|*"/RoonBridge/"*)
+                    rb_helper_seen="true"
+                    case "$cmd" in
+                        *"-nopush=1"*)
+                            rb_tel_blocked_live="true"
+                            ;;
+                    esac
                     ;;
             esac
         done
@@ -270,9 +284,11 @@ emit_config() {
   "celcast_volume_mode": "${cc_vol}",
   "roon_bridge": {
     "mode": "$(json_esc "$rb_mode")",
+    "block_telemetry": "${rb_block_tel}",
     "running": ${rb_running},
     "memfix_loaded": ${rb_memfix_loaded},
-    "raw_pcm_active": ${rb_raw_pcm_active}
+    "raw_pcm_active": ${rb_raw_pcm_active},
+    "telemetry_blocked_live": ${rb_tel_blocked_live}
   },
   "scream": {
     "device": "$(json_esc "$sc_device")",
@@ -413,7 +429,9 @@ EOF
         fi
         ;;
     save_roon_bridge)
+        read_roonbridge_conf
         n_mode=$(sanitize_val "$(get_json_value "$JSON_INPUT" "mode")")
+        n_block_tel=$(sanitize_val "$(get_json_value "$JSON_INPUT" "block_telemetry")")
         case "$n_mode" in
             memfix|memfix_raw_pcm|stock) ;;
             *)
@@ -421,10 +439,15 @@ EOF
                 exit 0
                 ;;
         esac
+        if [ -z "$n_block_tel" ]; then
+            n_block_tel="$rb_block_tel"
+        fi
+        [ "$n_block_tel" = "1" ] || n_block_tel="0"
 
         mkdir -p /musicapps/celmusper/etc
         cat > "$ROONBRIDGE_CONF" <<EOF
 mode=${n_mode}
+block_telemetry=${n_block_tel}
 EOF
         sync
         if cel_is_active roonbridge; then
@@ -433,11 +456,20 @@ EOF
                 sleep 1
                 read_roonbridge_conf
                 if [ "$rb_raat_seen" = "true" ]; then
+                    _mode_ok=0
                     if [ "$n_mode" = "memfix_raw_pcm" ] && [ "$rb_memfix_loaded" = "true" ] && [ "$rb_raw_pcm_active" = "true" ]; then
-                        break
+                        _mode_ok=1
                     elif [ "$n_mode" = "memfix" ] && [ "$rb_memfix_loaded" = "true" ] && [ "$rb_raw_pcm_active" = "false" ]; then
-                        break
+                        _mode_ok=1
                     elif [ "$n_mode" = "stock" ] && [ "$rb_memfix_loaded" = "false" ]; then
+                        _mode_ok=1
+                    fi
+                    _tel_ok=0
+                    if { [ "$n_block_tel" = "1" ] && [ "$rb_tel_blocked_live" = "true" ]; } || \
+                       { [ "$n_block_tel" = "0" ] && [ "$rb_tel_blocked_live" = "false" ]; }; then
+                        _tel_ok=1
+                    fi
+                    if [ "$_mode_ok" -eq 1 ] && [ "$_tel_ok" -eq 1 ]; then
                         break
                     fi
                 fi

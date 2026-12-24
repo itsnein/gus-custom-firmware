@@ -1,0 +1,345 @@
+#!/bin/bash
+#
+# SysV init script for Tune Server (native Rust binary, NO Docker)
+# Supports Disk mode (/musicapps/TuneServer) and RAM mode (/tmp/TuneServer on 2.9 GB tmpfs).
+#
+
+### BEGIN INIT INFO
+# Provides:          tuneserver
+# Required-Start:    $network
+# Required-Stop:     $network
+# Default-Start:     S
+# Default-Stop:      0 1 6
+# Short-Description: Tune Server native music server
+### END INIT INFO
+
+source "/celmusper/sbin/utils/platform_utils.sh" 2>/dev/null || true
+
+NAME="tuneserver"
+DISK_DIR="/musicapps/TuneServer"
+RAM_DIR="/tmp/TuneServer"
+CONF_DEFAULT="/celmusper/etc.default/tuneserver.conf"
+CONF_USER="/musicapps/celmusper/etc/tuneserver.conf"
+PIDFILE="/var/run/tuneserver.pid"
+LOGFILE="/var/log/tuneserver.log"
+
+load_conf() {
+    local default_disk="/mnt/localdisk/disk0"
+    if type get_celmusper_data_disk >/dev/null 2>&1; then
+        local detected
+        detected=$(get_celmusper_data_disk 2>/dev/null || true)
+        [ -n "$detected" ] && default_disk="$detected"
+    fi
+
+    flavor="standard"
+    port="8888"
+    data_dir="${default_disk}/TuneData"
+    backup_dir="${default_disk}/TuneBackups"
+    backup_keep="7"
+    music_dirs=""
+    telemetry="0"
+    auto_update="0"
+    audio_mlock="1"
+    audio_rt_priority="80"
+    log_level="info"
+
+    local f k v
+    for f in "$CONF_DEFAULT" "$CONF_USER"; do
+        [ -f "$f" ] || continue
+        while IFS='=' read -r k v; do
+            k="${k%%#*}"
+            k="${k//[[:space:]]/}"
+            [ -z "$k" ] && continue
+            v="${v%$'\r'}"
+            case "$k" in
+                flavor)            [ -n "$v" ] && flavor="$v" ;;
+                port)              [ -n "$v" ] && port="$v" ;;
+                data_dir)          [ -n "$v" ] && data_dir="$v" ;;
+                backup_dir)        [ -n "$v" ] && backup_dir="$v" ;;
+                backup_keep)       [ -n "$v" ] && backup_keep="$v" ;;
+                music_dirs)        music_dirs="$v" ;;
+                telemetry)         [ -n "$v" ] && telemetry="$v" ;;
+                auto_update)       [ -n "$v" ] && auto_update="$v" ;;
+                audio_mlock)       [ -n "$v" ] && audio_mlock="$v" ;;
+                audio_rt_priority) [ -n "$v" ] && audio_rt_priority="$v" ;;
+                log_level)         [ -n "$v" ] && log_level="$v" ;;
+            esac
+        done < "$f"
+    done
+}
+
+is_pid_tuneserver() {
+    local pid="$1"
+    [ -n "$pid" ] || return 1
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    local cmd
+    cmd=$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)
+    case "$cmd" in
+        *tune-server*) return 0 ;;
+    esac
+    return 1
+}
+
+find_running_pid() {
+    local pid=""
+    if [ -f "$PIDFILE" ]; then
+        pid=$(cat "$PIDFILE" 2>/dev/null || true)
+        if is_pid_tuneserver "$pid"; then
+            echo "$pid"
+            return 0
+        fi
+    fi
+    local cfile p cmd
+    for cfile in /proc/[0-9]*/cmdline; do
+        [ -r "$cfile" ] || continue
+        cmd=$(tr '\0' ' ' < "$cfile" 2>/dev/null || true)
+        case "$cmd" in
+            */TuneServer/tune-server*)
+                p="${cfile#/proc/}"
+                p="${p%/cmdline}"
+                if kill -0 "$p" 2>/dev/null; then
+                    echo "$p"
+                    return 0
+                fi
+                ;;
+        esac
+    done
+    return 1
+}
+
+prepare_exec_dir() {
+    local pos="0"
+    if type get_celmusperos_value >/dev/null 2>&1; then
+        pos=$(get_celmusperos_value "tune_server_position" 2>/dev/null || echo "0")
+    fi
+    [ "$pos" = "1" ] || pos="0"
+
+    if [ "$pos" = "1" ]; then
+        local disk_ver ram_ver disk_flv ram_flv
+        disk_ver=$(cat "${DISK_DIR}/.installed_version" 2>/dev/null || true)
+        ram_ver=$(cat "${RAM_DIR}/.installed_version" 2>/dev/null || true)
+        disk_flv=$(cat "${DISK_DIR}/.installed_flavor" 2>/dev/null || true)
+        ram_flv=$(cat "${RAM_DIR}/.installed_flavor" 2>/dev/null || true)
+
+        if [ ! -x "${RAM_DIR}/tune-server" ] || [ "$disk_ver" != "$ram_ver" ] || [ "$disk_flv" != "$ram_flv" ]; then
+            local need_kb free_kb req_kb
+            need_kb=$(du -sk "$DISK_DIR" 2>/dev/null | awk '{print $1}')
+            free_kb=$(df -k /tmp 2>/dev/null | awk 'NR==2 {print $4}')
+            [ -z "$need_kb" ] && need_kb=280000
+            [ -z "$free_kb" ] && free_kb=0
+            req_kb=$((need_kb + 102400))
+            if [ "$free_kb" -lt "$req_kb" ]; then
+                echo "[tuneserver] WARNING: insufficient /tmp RAM (${free_kb}KB free, need ${req_kb}KB); falling back to Disk mode" >>"$LOGFILE"
+                EXEC_DIR="$DISK_DIR"
+                return 0
+            fi
+            rm -rf "${RAM_DIR}.staging"
+            if cp -a "$DISK_DIR" "${RAM_DIR}.staging" 2>>"$LOGFILE"; then
+                rm -rf "$RAM_DIR"
+                mv "${RAM_DIR}.staging" "$RAM_DIR"
+            else
+                rm -rf "${RAM_DIR}.staging"
+                echo "[tuneserver] WARNING: failed to stage to /tmp/TuneServer; falling back to Disk mode" >>"$LOGFILE"
+                EXEC_DIR="$DISK_DIR"
+                return 0
+            fi
+        fi
+        EXEC_DIR="$RAM_DIR"
+    else
+        EXEC_DIR="$DISK_DIR"
+    fi
+}
+
+rotate_log_if_large() {
+    mkdir -p /var/log /var/run
+    if [ -f "$LOGFILE" ]; then
+        local sz
+        sz=$(wc -c < "$LOGFILE" 2>/dev/null || echo 0)
+        if [ "$sz" -gt 4194304 ]; then
+            mv -f "$LOGFILE" "${LOGFILE}.1" 2>/dev/null || : > "$LOGFILE"
+        fi
+    fi
+}
+
+start_service() {
+    local running_pid
+    if running_pid=$(find_running_pid); then
+        echo "$running_pid" > "$PIDFILE"
+        echo "$NAME already running (pid $running_pid)"
+        return 0
+    fi
+    rm -f "$PIDFILE"
+
+    if [ ! -x "${DISK_DIR}/tune-server" ]; then
+        echo "$NAME: not installed (${DISK_DIR}/tune-server missing)" >&2
+        return 1
+    fi
+
+    load_conf
+    rotate_log_if_large
+
+    EXEC_DIR="$DISK_DIR"
+    prepare_exec_dir
+
+    mkdir -p "$data_dir" "${data_dir}/artwork" "${data_dir}/plugins_data" 2>/dev/null || {
+        echo "$NAME: failed to create data_dir $data_dir" >&2
+        return 1
+    }
+
+    ulimit -n 65536 2>/dev/null || true
+    ulimit -l unlimited 2>/dev/null || true
+
+    local installed_flv
+    installed_flv=$(cat "${EXEC_DIR}/.installed_flavor" 2>/dev/null || echo "$flavor")
+
+    export TUNE_PORT="$port"
+    export TUNE_DATA_DIR="$data_dir"
+    export TUNE_DB_PATH="${data_dir}/tune.db"
+    export TUNE_ARTWORK_DIR="${data_dir}/artwork"
+    export TUNE_WEB_DIR="${EXEC_DIR}/web"
+    export TUNE_TOOLS_DIR="${EXEC_DIR}"
+    export TUNE_PLUGINS_DIRS="${EXEC_DIR}/plugins"
+    export TUNE_PLUGINS_DATA_DIR="${data_dir}/plugins_data"
+    export TUNE_OPEN_BROWSER="false"
+    export RUST_LOG="${log_level:-info}"
+    export PATH="${EXEC_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+    if [ "$telemetry" = "1" ]; then
+        export TUNE_TELEMETRY="true"
+    else
+        export TUNE_TELEMETRY="false"
+    fi
+
+    # Always disable Tune's in-app self-updater in RAM mode or Diretta flavor so updates stay consistent
+    if [ "$EXEC_DIR" = "$RAM_DIR" ] || [ "$installed_flv" = "diretta" ] || [ "$auto_update" != "1" ]; then
+        export TUNE_AUTO_UPDATE="false"
+    else
+        export TUNE_AUTO_UPDATE="true"
+    fi
+
+    if [ "$audio_mlock" = "1" ]; then
+        export TUNE_AUDIO_MLOCK="true"
+    else
+        export TUNE_AUDIO_MLOCK="false"
+    fi
+
+    if [[ "$audio_rt_priority" =~ ^[0-9]+$ ]] && [ "$audio_rt_priority" -ge 1 ] && [ "$audio_rt_priority" -le 95 ]; then
+        export TUNE_AUDIO_RT_PRIORITY="$audio_rt_priority"
+    fi
+
+    if [ -n "$music_dirs" ]; then
+        export TUNE_MUSIC_DIRS="$music_dirs"
+    else
+        unset TUNE_MUSIC_DIRS
+    fi
+
+    printf "Starting %s (%s): " "$NAME" "$EXEC_DIR"
+    echo "[tuneserver] $(date -u '+%Y-%m-%dT%H:%M:%SZ') Starting from ${EXEC_DIR} (data=${data_dir}, port=${port}, flavor=${installed_flv})" >>"$LOGFILE"
+
+    (
+        cd "$data_dir" || exit 1
+        exec nohup "${EXEC_DIR}/tune-server" >>"$LOGFILE" 2>&1 </dev/null
+    ) &
+    local pid=$!
+    echo "$pid" > "$PIDFILE"
+
+    # Wait briefly for process stability & HTTP readiness (up to 8s)
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            rm -f "$PIDFILE"
+            echo "FAILED (exited early; see $LOGFILE)"
+            return 1
+        fi
+        if curl -sf --max-time 1 "http://127.0.0.1:${port}/api/v1/system/health" >/dev/null 2>&1 || \
+           curl -sf --max-time 1 "http://127.0.0.1:${port}/" >/dev/null 2>&1; then
+            echo "OK (pid $pid)"
+            return 0
+        fi
+        sleep 0.5
+    done
+
+    if kill -0 "$pid" 2>/dev/null; then
+        echo "OK (pid $pid, initializing)"
+        return 0
+    fi
+    rm -f "$PIDFILE"
+    echo "FAILED"
+    return 1
+}
+
+cleanup_orphan_helpers() {
+    local cfile p cmd
+    for cfile in /proc/[0-9]*/cmdline; do
+        [ -r "$cfile" ] || continue
+        cmd=$(tr '\0' ' ' < "$cfile" 2>/dev/null || true)
+        case "$cmd" in
+            */TuneServer/airplay-daemon*|*/TuneServer/librespot*)
+                p="${cfile#/proc/}"
+                p="${p%/cmdline}"
+                kill -TERM "$p" 2>/dev/null || true
+                ;;
+        esac
+    done
+}
+
+stop_service() {
+    printf "Stopping %s: " "$NAME"
+    local pid
+    pid=$(find_running_pid 2>/dev/null || true)
+    if [ -n "$pid" ]; then
+        kill -TERM "$pid" 2>/dev/null || true
+        # Allow up to 10 seconds for graceful SQLite WAL checkpoint & shutdown
+        local i
+        for i in $(seq 1 40); do
+            if ! kill -0 "$pid" 2>/dev/null; then
+                break
+            fi
+            sleep 0.25
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            kill -KILL "$pid" 2>/dev/null || true
+            sleep 0.5
+        fi
+    fi
+    cleanup_orphan_helpers
+    rm -f "$PIDFILE"
+    echo "OK"
+    return 0
+}
+
+status_service() {
+    local pid
+    if pid=$(find_running_pid); then
+        echo "$NAME is running (pid $pid)"
+        return 0
+    fi
+    echo "$NAME is not running"
+    return 3
+}
+
+case "$1" in
+    start)
+        start_service
+        exit $?
+        ;;
+    stop)
+        stop_service
+        exit $?
+        ;;
+    restart)
+        stop_service
+        sleep 1
+        start_service
+        exit $?
+        ;;
+    status)
+        status_service
+        exit $?
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac

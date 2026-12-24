@@ -5,9 +5,11 @@
   const ACTION_URL = "/api/action?action=/celmusper/sbin/home/multiapp_ctl.sh";
   const MTU_ACTION_URL = "/api/action?action=/celmusper/sbin/home/wired_mtu_ctl.sh";
   const EXTRA_ACTION_URL = "/api/action?action=/celmusper/sbin/home/endpoint_extra_ctl.sh";
+  const TUNE_ACTION_URL = "/api/action?action=/celmusper/sbin/home/tuneserver_ctl.sh";
   const PANEL_ID = "cm-multiapp-panel";
   const MTU_PANEL_ID = "cm-mtu-panel";
   const ROON_DRIVERS_PANEL_ID = "cm-roon-drivers-panel";
+  const TUNE_PAGE_ID = "cm-tune-page";
   const POLL_MS = 5000;
   const MTU_PRESETS = [1500, 4096, 9000];
 
@@ -34,6 +36,12 @@
       key: "roon_bridge",
       name: "Roon Bridge",
       desc: "Standalone Roon RAAT network endpoint (separate from Roon Server)"
+    },
+    {
+      key: "tune_server",
+      name: "Tune Server",
+      desc: "Native Tune music server (local library, Qobuz/TIDAL, OAAT/UPnP/AirPlay/Diretta — Web UI on :8888)",
+      settingsPath: "/celmusperos/apps/tune"
     },
     {
       key: "hqplayer_naa",
@@ -76,12 +84,141 @@
   let extraMsg = "";
   let extraErr = false;
 
+  let tsCfg = null;
+  let tsBusy = false;
+  let tsMsg = "";
+  let tsErr = false;
+  let tsUpdateInfo = null;
+  let tsLogs = null;
+  let tsJobTimer = null;
+  let tsFlavorSel = "";
+  let tsOfflineSel = "";
+  let tsIncludeArtwork = false;
+  let tsBackupBeforeReset = true;
+
   function escAttr(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;")
       .replace(/"/g, "&quot;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;");
+  }
+
+  function formatKb(kb) {
+    const n = Number(kb) || 0;
+    if (n >= 1048576) return (n / 1048576).toFixed(2) + " GB";
+    if (n >= 1024) return (n / 1024).toFixed(1) + " MB";
+    return n + " KB";
+  }
+
+  function formatMb(mb) {
+    const n = Number(mb) || 0;
+    if (n >= 1024) return (n / 1024).toFixed(1) + " GB";
+    return n + " MB";
+  }
+
+  async function callTuneApi(payload) {
+    const resp = await fetch(TUNE_ACTION_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    return resp.json();
+  }
+
+  function stopTsJobPoll() {
+    if (tsJobTimer) {
+      clearInterval(tsJobTimer);
+      tsJobTimer = null;
+    }
+  }
+
+  function renderTsJobBoxHtml(job) {
+    if (!job || !job.state || job.state === "idle") return "";
+    const pct = Math.max(0, Math.min(100, Number(job.percent) || 0));
+    const cls = job.state === "done" ? "done" : job.state === "error" ? "error" : "";
+    return `
+      <div class="cm-progress-box ${cls}">
+        <div class="cm-progress-head">
+          <span>${escAttr(job.step || job.op || "Working")}</span>
+          <span>${pct}%</span>
+        </div>
+        <div class="cm-progress-track">
+          <div class="cm-progress-bar" style="width:${pct}%"></div>
+        </div>
+        <div class="cm-progress-msg">${escAttr(job.message || "")}</div>
+      </div>
+    `;
+  }
+
+  function startTsJobPoll() {
+    if (tsJobTimer) return;
+    tsJobTimer = setInterval(async () => {
+      if (!document.getElementById(TUNE_PAGE_ID)) {
+        stopTsJobPoll();
+        return;
+      }
+      try {
+        const data = await callTuneApi({ op: "job_status" });
+        if (data && data.job) {
+          if (tsCfg) {
+            tsCfg.job = data.job;
+            tsCfg.job_active = !!data.job_active;
+            tsCfg.installed = !!data.installed;
+            tsCfg.running = !!data.running;
+            tsCfg.installed_version = data.installed_version || "";
+            tsCfg.installed_flavor = data.installed_flavor || "";
+          }
+          const box = document.getElementById("cm-ts-job-box");
+          if (box) box.innerHTML = renderTsJobBoxHtml(data.job);
+          if (!data.job_active && data.job.state !== "running") {
+            stopTsJobPoll();
+            tsErr = data.job.state === "error";
+            tsMsg = data.job.message || "";
+            await loadTuneConfig(true);
+            renderTunePage();
+          }
+        }
+      } catch (_) {
+        // ignore transient poll hiccups
+      }
+    }, 1500);
+  }
+
+  async function loadTuneConfig(quiet) {
+    if (!quiet) {
+      tsBusy = true;
+      tsErr = false;
+      tsMsg = "Loading Tune Server status...";
+      renderTunePage();
+    }
+    try {
+      const data = await callTuneApi({ op: "status" });
+      if (data && data.success) {
+        tsCfg = data;
+        if (!tsFlavorSel) {
+          tsFlavorSel = (data.config && data.config.flavor) || data.installed_flavor || "standard";
+        }
+        if (!quiet) tsMsg = "";
+        if (data.job_active || (data.job && data.job.state === "running")) {
+          startTsJobPoll();
+        }
+      } else if (!quiet) {
+        tsErr = true;
+        tsMsg = (data && data.message) || "Failed to load Tune Server status";
+      }
+    } catch (err) {
+      if (!quiet) {
+        tsErr = true;
+        tsMsg = "Error: " + (err && err.message ? err.message : String(err));
+      }
+    } finally {
+      if (!quiet) {
+        tsBusy = false;
+        renderTunePage();
+      }
+    }
   }
 
   async function callExtraApi(payload) {
@@ -226,7 +363,22 @@
       const modeTag =
         svc.key === "roon_server" && info.position
           ? ` <span class="cm-badge">${info.position === "1" ? "RAM" : "Disk"}</span>`
+          : svc.key === "tune_server"
+          ? info.installed
+            ? ` <span class="cm-badge">${info.position === "1" ? "RAM" : "Disk"}</span>` +
+              (info.version ? ` <span class="cm-badge">v${escAttr(info.version)}</span>` : "") +
+              (info.flavor === "diretta" ? ` <span class="cm-badge accent">Diretta</span>` : "")
+            : ` <span class="cm-badge warn">Not Installed</span>`
           : "";
+      const openUiHtml =
+        svc.key === "tune_server" && active
+          ? `<a class="cm-open-link" data-open-ui="tune_server" href="http://${escAttr(window.location.hostname)}:${escAttr(info.port || "8888")}" target="_blank" rel="noopener">Open UI :${escAttr(info.port || "8888")} &#8599;</a>`
+          : "";
+      const toggleDisabled = busy || (svc.key === "tune_server" && !info.installed);
+      const toggleTitle =
+        svc.key === "tune_server" && !info.installed
+          ? "Install Tune Server first (click > to open Tune Server settings)"
+          : `Toggle ${svc.name}`;
       const hasSettings = !!(svc.settingsPath || svc.inlineConfig);
       const isDrawerOpen = svc.inlineConfig && openDrawer === svc.inlineConfig;
       const chevronHtml = svc.settingsPath
@@ -251,14 +403,16 @@
               <div class="cm-card-desc">${svc.desc}</div>
             </div>
             <div class="cm-card-right">
+              ${openUiHtml}
               ${chevronHtml}
               <button
                 type="button"
                 class="cm-toggle ${active ? "checked" : ""}"
                 data-svc="${svc.key}"
                 data-next="${active ? "0" : "1"}"
+                title="${escAttr(toggleTitle)}"
                 aria-label="Toggle ${svc.name}"
-                ${busy ? "disabled" : ""}
+                ${toggleDisabled ? "disabled" : ""}
               ></button>
             </div>
           </div>
@@ -298,6 +452,10 @@
           window.location.assign(target);
         }
       });
+    });
+
+    panel.querySelectorAll("[data-open-ui]").forEach((el) => {
+      el.addEventListener("click", (ev) => ev.stopPropagation());
     });
 
     panel.querySelectorAll("[data-drawer-toggle]").forEach((el) => {
@@ -459,6 +617,7 @@
       clearInterval(pollTimer);
       pollTimer = null;
     }
+    stopTsJobPoll();
   }
 
   function hideStockOwnerList(ownerList) {
@@ -473,11 +632,596 @@
     return ownerList;
   }
 
+  function renderTunePage() {
+    const page = document.getElementById(TUNE_PAGE_ID);
+    if (!page) return;
+    if (!tsCfg) {
+      page.innerHTML = `
+        <div class="cm-ts-card">
+          <div class="cm-ts-hero">
+            <div class="cm-ts-hero-left">
+              <div class="cm-ts-hero-title">Tune Server</div>
+              <div class="cm-ts-hero-sub">${escAttr(tsMsg || "Loading Tune Server status...")}</div>
+            </div>
+            <div class="cm-ts-hero-right">
+              <a class="cm-btn" href="/celmusperos">&#8592; Music Services</a>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const cfg = tsCfg.config || {};
+    const db = tsCfg.db || {};
+    const installed = !!tsCfg.installed;
+    const running = !!tsCfg.running;
+    const jobActive = !!tsCfg.job_active || (tsCfg.job && tsCfg.job.state === "running");
+    const lock = tsBusy || jobActive;
+    const flavorVal = tsFlavorSel || cfg.flavor || tsCfg.installed_flavor || "standard";
+    const mounts = Array.isArray(tsCfg.storage_mounts) ? tsCfg.storage_mounts : [];
+    const offlines = Array.isArray(tsCfg.offline_archives) ? tsCfg.offline_archives : [];
+    const backups = Array.isArray(tsCfg.backups) ? tsCfg.backups : [];
+    const port = cfg.port || "8888";
+
+    const statusBadges = installed
+      ? `<span class="cm-badge ${running ? "running" : ""}">${running ? "Running" : "Stopped"}</span>` +
+        `<span class="cm-badge">${cfg.position === "1" ? "RAM" : "Disk"}</span>` +
+        (tsCfg.installed_version ? `<span class="cm-badge">v${escAttr(tsCfg.installed_version)}</span>` : "") +
+        (tsCfg.installed_flavor === "diretta" ? `<span class="cm-badge accent">Diretta</span>` : "")
+      : `<span class="cm-badge warn">Not Installed</span>`;
+
+    const instSummary = installed
+      ? `Installed: <strong>v${escAttr(tsCfg.installed_version || "?")}</strong> (${tsCfg.installed_flavor === "diretta" ? "Diretta Edition" : "Standard"})` +
+        (running ? ` &middot; Live: <strong>${tsCfg.exec_mode === "ram" ? "RAM (/tmp)" : "Disk (/musicapps)"}</strong> (PID ${escAttr(tsCfg.pid)}, ${escAttr(tsCfg.health)})` : " &middot; Stopped")
+      : "Not installed yet &mdash; click <strong>Install Tune Server</strong> to download the official Linux x86_64 release directly to <code>/musicapps/TuneServer</code> (SHA-256 verified, no Docker).";
+
+    const updBadge = tsUpdateInfo
+      ? tsUpdateInfo.update_available
+        ? `<span class="cm-badge warn">Update available: v${escAttr(tsUpdateInfo.latest_version)}</span>`
+        : `<span class="cm-badge running">Up to date (v${escAttr(tsUpdateInfo.latest_version)})</span>`
+      : "";
+
+    const offlineSelectHtml =
+      offlines.length > 0
+        ? `<label class="cm-field">
+            <span>Install Source</span>
+            <select class="cm-select" id="cm-ts-offline" ${lock ? "disabled" : ""}>
+              <option value="" ${!tsOfflineSel ? "selected" : ""}>Online — download.tune.audio (Latest + SHA-256)</option>
+              ${offlines
+                .map(
+                  (a) =>
+                    `<option value="${escAttr(a.filename)}" ${tsOfflineSel === a.filename ? "selected" : ""}>Offline: ${escAttr(a.filename)} (${escAttr(a.size_mb)} MB)</option>`
+                )
+                .join("")}
+            </select>
+          </label>`
+        : "";
+
+    const dataPills = mounts
+      .map(
+        (m) =>
+          `<button type="button" class="cm-pill" data-ts-fill="cm-ts-datadir" data-ts-path="${escAttr(m.path + "/TuneData")}">${escAttr(m.path.split("/").pop())} (${formatMb(m.free_mb)} free)</button>`
+      )
+      .join("");
+    const bkpPills = mounts
+      .map(
+        (m) =>
+          `<button type="button" class="cm-pill" data-ts-fill="cm-ts-bkpdir" data-ts-path="${escAttr(m.path + "/TuneBackups")}">${escAttr(m.path.split("/").pop())} (${formatMb(m.free_mb)} free)</button>`
+      )
+      .join("");
+
+    const bkpListHtml =
+      backups.length > 0
+        ? `<div class="cm-bkp-list">${backups
+            .map(
+              (b) => `
+              <div class="cm-bkp-item">
+                <div class="cm-bkp-info">
+                  <span class="cm-bkp-name">${escAttr(b.filename)}</span>
+                  <span class="cm-bkp-sub">${escAttr(b.mtime || "")} &middot; ${formatKb(b.size_kb)}</span>
+                </div>
+                <div class="cm-actions">
+                  <button type="button" class="cm-btn" data-ts-restore="${escAttr(b.filename)}" ${lock ? "disabled" : ""}>Restore</button>
+                  <button type="button" class="cm-btn-danger" data-ts-del-bkp="${escAttr(b.filename)}" ${lock ? "disabled" : ""}>Delete</button>
+                </div>
+              </div>`
+            )
+            .join("")}</div>`
+        : `<div class="cm-ts-meta">No backups found in <code>${escAttr(cfg.backup_dir || "")}</code> yet.</div>`;
+
+    page.innerHTML = `
+      <div class="cm-ts-card">
+        <div class="cm-ts-hero">
+          <div class="cm-ts-hero-left">
+            <div class="cm-ts-hero-title">Tune Server ${statusBadges}</div>
+            <div class="cm-ts-hero-sub">Native Tune music server (local library, Qobuz/TIDAL, OAAT/UPnP/AirPlay/Diretta &mdash; no Docker).</div>
+          </div>
+          <div class="cm-ts-hero-right">
+            ${running ? `<a class="cm-open-link" href="http://${escAttr(window.location.hostname)}:${escAttr(port)}" target="_blank" rel="noopener">Open UI :${escAttr(port)} &#8599;</a>` : ""}
+            <button type="button" class="cm-btn" id="cm-ts-refresh" ${lock ? "disabled" : ""}>Refresh</button>
+            <a class="cm-btn" href="/celmusperos">&#8592; Music Services</a>
+            <button
+              type="button"
+              role="switch"
+              aria-checked="${running ? "true" : "false"}"
+              aria-label="Toggle Tune Server"
+              class="cm-toggle ${running ? "checked" : ""}"
+              id="cm-ts-toggle"
+              title="${installed ? "Start / Stop Tune Server" : "Install Tune Server first"}"
+              ${lock || !installed ? "disabled" : ""}
+            ></button>
+          </div>
+        </div>
+        ${tsMsg ? `<div class="cm-drawer-msg ${tsErr ? "error" : ""}" style="margin-top:10px;">${escAttr(tsMsg)}</div>` : ""}
+      </div>
+
+      <div class="cm-ts-card">
+        <div class="cm-ts-sec-title">
+          <span>Installation &amp; Updates ${updBadge}</span>
+          <span style="font-weight:400;font-size:12px;color:#9ca3af;">eMMC free: ${formatMb(db.musicapps_free_mb)} &middot; /tmp RAM free: ${formatMb(db.tmp_free_mb)}</span>
+        </div>
+        <div class="cm-ts-meta">${instSummary}</div>
+        <div class="cm-ts-grid">
+          <label class="cm-field">
+            <span>Release Variant</span>
+            <select class="cm-select" id="cm-ts-flavor" ${lock ? "disabled" : ""}>
+              <option value="standard" ${flavorVal !== "diretta" ? "selected" : ""}>Standard — Linux x86_64 (ALSA / OAAT / UPnP / AirPlay)</option>
+              <option value="diretta" ${flavorVal === "diretta" ? "selected" : ""}>Diretta Edition — Linux x86_64 glibc 2.38+ (includes Diretta Target output)</option>
+            </select>
+          </label>
+          ${offlineSelectHtml}
+        </div>
+        <div class="cm-ts-row">
+          <button type="button" class="cm-btn-primary" id="cm-ts-install" ${lock ? "disabled" : ""}>${installed ? "Update / Reinstall" : "Install Tune Server"}</button>
+          <button type="button" class="cm-btn" id="cm-ts-check-upd" ${lock ? "disabled" : ""}>Check Updates</button>
+          ${installed ? `<button type="button" class="cm-btn-danger" id="cm-ts-uninstall" ${lock ? "disabled" : ""}>Uninstall Binaries</button>` : ""}
+        </div>
+        ${flavorVal === "diretta" || tsCfg.installed_flavor === "diretta" ? `<div class="cm-ts-meta" style="margin-bottom:0;">Tip: Always update Diretta Edition from this button rather than Tune's in-app updater (which installs the standard build).</div>` : ""}
+        <div id="cm-ts-job-box">${renderTsJobBoxHtml(tsCfg.job)}</div>
+      </div>
+
+      <div class="cm-ts-card">
+        <div class="cm-ts-sec-title"><span>Execution Mode, Storage &amp; Runtime</span></div>
+        <div class="cm-ts-grid">
+          <label class="cm-field">
+            <span>Execution Mode (Live Switch, No Reboot)</span>
+            <select class="cm-select" id="cm-ts-position" ${lock ? "disabled" : ""}>
+              <option value="0" ${cfg.position !== "1" ? "selected" : ""}>Disk — /musicapps/TuneServer</option>
+              <option value="1" ${cfg.position === "1" ? "selected" : ""}>RAM — /tmp/TuneServer (~250 MB in 2.9 GB tmpfs)</option>
+            </select>
+          </label>
+          <label class="cm-field">
+            <span>Web UI / API Port (1024-65535)</span>
+            <input type="number" class="cm-input-wide" id="cm-ts-port" min="1024" max="65535" value="${escAttr(port)}" ${lock ? "disabled" : ""}>
+          </label>
+          <label class="cm-field">
+            <span>Data Directory (tune.db &amp; artwork)</span>
+            <input type="text" class="cm-input-wide" id="cm-ts-datadir" value="${escAttr(cfg.data_dir || "/mnt/localdisk/disk0/TuneData")}" ${lock ? "disabled" : ""}>
+            ${dataPills ? `<div class="cm-ts-pills">${dataPills}</div>` : ""}
+          </label>
+          <label class="cm-field">
+            <span>Backup Directory</span>
+            <input type="text" class="cm-input-wide" id="cm-ts-bkpdir" value="${escAttr(cfg.backup_dir || "/mnt/localdisk/disk0/TuneBackups")}" ${lock ? "disabled" : ""}>
+            ${bkpPills ? `<div class="cm-ts-pills">${bkpPills}</div>` : ""}
+          </label>
+          <label class="cm-field">
+            <span>Backup Retention (copies, 1-100)</span>
+            <input type="number" class="cm-input-wide" id="cm-ts-keep" min="1" max="100" value="${escAttr(cfg.backup_keep || "7")}" ${lock ? "disabled" : ""}>
+          </label>
+          <label class="cm-field">
+            <span>Log Level</span>
+            <select class="cm-select" id="cm-ts-loglevel" ${lock ? "disabled" : ""}>
+              <option value="info" ${cfg.log_level === "info" || !cfg.log_level ? "selected" : ""}>info (Default)</option>
+              <option value="warn" ${cfg.log_level === "warn" ? "selected" : ""}>warn</option>
+              <option value="error" ${cfg.log_level === "error" ? "selected" : ""}>error</option>
+              <option value="debug" ${cfg.log_level === "debug" ? "selected" : ""}>debug</option>
+            </select>
+          </label>
+          <label class="cm-field">
+            <span>Initial Music Folders (comma-separated, first init)</span>
+            <input type="text" class="cm-input-wide" id="cm-ts-musicdirs" value="${escAttr(cfg.music_dirs || "")}" placeholder="/mnt/localdisk/disk0,/mnt/localdisk/disk4" ${lock ? "disabled" : ""}>
+          </label>
+          <label class="cm-field">
+            <span>Audio RT Priority (0-95)</span>
+            <input type="number" class="cm-input-wide" id="cm-ts-rtprio" min="0" max="95" value="${escAttr(cfg.audio_rt_priority || "80")}" ${lock ? "disabled" : ""}>
+          </label>
+        </div>
+        <div class="cm-ts-row">
+          <label class="cm-check-inline">
+            <input type="checkbox" id="cm-ts-notel" ${cfg.telemetry !== "1" ? "checked" : ""} ${lock ? "disabled" : ""}>
+            <span>Disable Tune Telemetry (<code>TUNE_TELEMETRY=false</code>)</span>
+          </label>
+          <label class="cm-check-inline">
+            <input type="checkbox" id="cm-ts-mlock" ${cfg.audio_mlock !== "0" ? "checked" : ""} ${lock ? "disabled" : ""}>
+            <span>Lock Audio Memory (<code>TUNE_AUDIO_MLOCK=true</code>)</span>
+          </label>
+        </div>
+        <div class="cm-drawer-footer">
+          <button type="button" class="cm-btn-primary" id="cm-ts-save" ${lock ? "disabled" : ""}>Save &amp; Apply</button>
+          <span class="cm-drawer-msg ${tsErr ? "error" : ""}">${escAttr(tsMsg)}</span>
+        </div>
+      </div>
+
+      <div class="cm-ts-card">
+        <div class="cm-ts-sec-title">
+          <span>Database &amp; Backups</span>
+          <span style="font-weight:400;font-size:12px;color:#9ca3af;">DB: ${db.exists ? formatKb(db.size_kb) + (db.wal_size_kb ? " + WAL " + formatKb(db.wal_size_kb) : "") : "Not initialized"} &middot; Artwork: ${formatKb(db.artwork_size_kb)}</span>
+        </div>
+        <div class="cm-ts-row">
+          <button type="button" class="cm-btn-primary" id="cm-ts-backup" ${lock || !db.exists ? "disabled" : ""}>Backup Now</button>
+          <label class="cm-check-inline">
+            <input type="checkbox" id="cm-ts-inc-art" ${tsIncludeArtwork ? "checked" : ""} ${lock ? "disabled" : ""}>
+            <span>Include artwork cache</span>
+          </label>
+          <button type="button" class="cm-btn" id="cm-ts-scan" ${lock || !running ? "disabled" : ""}>Rescan Library</button>
+        </div>
+        <div class="cm-ts-row">
+          <button type="button" class="cm-btn-danger" id="cm-ts-initdb" ${lock ? "disabled" : ""}>Initialize / Reset Database</button>
+          <label class="cm-check-inline">
+            <input type="checkbox" id="cm-ts-bkp-before" ${tsBackupBeforeReset ? "checked" : ""} ${lock ? "disabled" : ""}>
+            <span>Auto-backup before reset</span>
+          </label>
+        </div>
+        ${bkpListHtml}
+      </div>
+
+      <div class="cm-ts-card">
+        <div class="cm-ts-sec-title"><span>Server Log (<code>/var/log/tuneserver.log</code>)</span></div>
+        <div class="cm-ts-row" style="margin-bottom:0;">
+          <button type="button" class="cm-btn" id="cm-ts-logs-btn" ${tsBusy ? "disabled" : ""}>${tsLogs === null ? "Show Recent Logs" : "Refresh Logs"}</button>
+          ${tsLogs !== null ? `<button type="button" class="cm-btn" id="cm-ts-logs-hide">Hide Logs</button>` : ""}
+        </div>
+        ${tsLogs !== null ? `<pre class="cm-log-box">${escAttr(tsLogs || "(log is empty)")}</pre>` : ""}
+      </div>
+    `;
+
+    const refreshBtn = page.querySelector("#cm-ts-refresh");
+    if (refreshBtn) {
+      refreshBtn.addEventListener("click", () => loadTuneConfig(false));
+    }
+
+    const toggleBtn = page.querySelector("#cm-ts-toggle");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", async () => {
+        const nextVal = running ? "0" : "1";
+        tsBusy = true;
+        tsErr = false;
+        tsMsg = nextVal === "1" ? "Starting Tune Server..." : "Stopping Tune Server...";
+        renderTunePage();
+        try {
+          const res = await callApi({ op: "set", service: "tune_server", enabled: nextVal });
+          tsErr = !(res && res.success);
+          tsMsg = (res && res.message) || (nextVal === "1" ? "Started" : "Stopped");
+          await loadTuneConfig(true);
+        } catch (err) {
+          tsErr = true;
+          tsMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          tsBusy = false;
+          renderTunePage();
+        }
+      });
+    }
+
+    const tsFlavorEl = page.querySelector("#cm-ts-flavor");
+    if (tsFlavorEl) {
+      tsFlavorEl.addEventListener("change", () => {
+        tsFlavorSel = tsFlavorEl.value;
+        renderTunePage();
+      });
+    }
+    const tsOfflineEl = page.querySelector("#cm-ts-offline");
+    if (tsOfflineEl) {
+      tsOfflineEl.addEventListener("change", () => {
+        tsOfflineSel = tsOfflineEl.value;
+      });
+    }
+    const tsIncArtEl = page.querySelector("#cm-ts-inc-art");
+    if (tsIncArtEl) {
+      tsIncArtEl.addEventListener("change", () => {
+        tsIncludeArtwork = !!tsIncArtEl.checked;
+      });
+    }
+    const tsBkpBeforeEl = page.querySelector("#cm-ts-bkp-before");
+    if (tsBkpBeforeEl) {
+      tsBkpBeforeEl.addEventListener("change", () => {
+        tsBackupBeforeReset = !!tsBkpBeforeEl.checked;
+      });
+    }
+    page.querySelectorAll("[data-ts-fill]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const targetId = btn.getAttribute("data-ts-fill");
+        const val = btn.getAttribute("data-ts-path");
+        const inp = page.querySelector("#" + targetId);
+        if (inp && val) inp.value = val;
+      });
+    });
+
+    const tsCheckBtn = page.querySelector("#cm-ts-check-upd");
+    if (tsCheckBtn) {
+      tsCheckBtn.addEventListener("click", async () => {
+        tsBusy = true;
+        tsErr = false;
+        tsMsg = "Checking latest Tune Server release...";
+        renderTunePage();
+        try {
+          const data = await callTuneApi({ op: "check_update" });
+          if (data && data.success) {
+            tsUpdateInfo = data;
+            tsMsg = data.update_available
+              ? `Update available: v${data.latest_version}`
+              : `Already up to date (v${data.latest_version})`;
+          } else {
+            tsErr = true;
+            tsMsg = (data && data.message) || "Failed to check updates";
+          }
+        } catch (err) {
+          tsErr = true;
+          tsMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          tsBusy = false;
+          renderTunePage();
+        }
+      });
+    }
+
+    const tsInstallBtn = page.querySelector("#cm-ts-install");
+    if (tsInstallBtn) {
+      tsInstallBtn.addEventListener("click", async () => {
+        const flavor = (page.querySelector("#cm-ts-flavor") || {}).value || tsFlavorSel || "standard";
+        const offline = (page.querySelector("#cm-ts-offline") || {}).value || "";
+        const autoStart = tsCfg && !tsCfg.installed ? "1" : "0";
+        tsFlavorSel = flavor;
+        tsBusy = true;
+        tsErr = false;
+        tsMsg = "Starting Tune Server installer...";
+        renderTunePage();
+        try {
+          const data = await callTuneApi({
+            op: "install",
+            flavor,
+            version: "latest",
+            offline_file: offline,
+            auto_start: autoStart
+          });
+          if (data) tsCfg = data;
+          tsErr = !(data && data.success);
+          tsMsg = (data && data.message) || "Installer started";
+          if (data && data.success) startTsJobPoll();
+        } catch (err) {
+          tsErr = true;
+          tsMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          tsBusy = false;
+          renderTunePage();
+        }
+      });
+    }
+
+    const tsUninstallBtn = page.querySelector("#cm-ts-uninstall");
+    if (tsUninstallBtn) {
+      tsUninstallBtn.addEventListener("click", async () => {
+        if (!window.confirm("Remove Tune Server binaries from /musicapps/TuneServer?\n\nYour database (TuneData) and backups (TuneBackups) will NOT be deleted.")) {
+          return;
+        }
+        tsBusy = true;
+        tsErr = false;
+        tsMsg = "Stopping and removing Tune Server binaries...";
+        renderTunePage();
+        try {
+          const data = await callTuneApi({ op: "uninstall" });
+          if (data) tsCfg = data;
+          tsErr = !(data && data.success);
+          tsMsg = (data && data.message) || "Uninstalled";
+        } catch (err) {
+          tsErr = true;
+          tsMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          tsBusy = false;
+          renderTunePage();
+        }
+      });
+    }
+
+    const tsSaveBtn = page.querySelector("#cm-ts-save");
+    if (tsSaveBtn) {
+      tsSaveBtn.addEventListener("click", async () => {
+        const noTelEl = page.querySelector("#cm-ts-notel");
+        const mlockEl = page.querySelector("#cm-ts-mlock");
+        const payload = {
+          op: "save_config",
+          position: (page.querySelector("#cm-ts-position") || {}).value || "0",
+          flavor: (page.querySelector("#cm-ts-flavor") || {}).value || tsFlavorSel || "standard",
+          port: (page.querySelector("#cm-ts-port") || {}).value || "8888",
+          data_dir: (page.querySelector("#cm-ts-datadir") || {}).value || "",
+          backup_dir: (page.querySelector("#cm-ts-bkpdir") || {}).value || "",
+          backup_keep: (page.querySelector("#cm-ts-keep") || {}).value || "7",
+          music_dirs: (page.querySelector("#cm-ts-musicdirs") || {}).value || "",
+          log_level: (page.querySelector("#cm-ts-loglevel") || {}).value || "info",
+          audio_rt_priority: (page.querySelector("#cm-ts-rtprio") || {}).value || "80",
+          telemetry: noTelEl && noTelEl.checked ? "0" : "1",
+          audio_mlock: mlockEl && mlockEl.checked ? "1" : "0"
+        };
+        tsBusy = true;
+        tsErr = false;
+        tsMsg = "Saving Tune Server settings...";
+        renderTunePage();
+        try {
+          const data = await callTuneApi(payload);
+          if (data) tsCfg = data;
+          tsErr = !(data && data.success);
+          tsMsg = (data && data.message) || "Saved";
+        } catch (err) {
+          tsErr = true;
+          tsMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          tsBusy = false;
+          renderTunePage();
+        }
+      });
+    }
+
+    const tsBackupBtn = page.querySelector("#cm-ts-backup");
+    if (tsBackupBtn) {
+      tsBackupBtn.addEventListener("click", async () => {
+        tsBusy = true;
+        tsErr = false;
+        tsMsg = "Starting consistent SQLite backup...";
+        renderTunePage();
+        try {
+          const data = await callTuneApi({
+            op: "backup_now",
+            include_artwork: tsIncludeArtwork ? "1" : "0"
+          });
+          if (data) tsCfg = data;
+          tsErr = !(data && data.success);
+          tsMsg = (data && data.message) || "Backup started";
+          if (data && data.success) startTsJobPoll();
+        } catch (err) {
+          tsErr = true;
+          tsMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          tsBusy = false;
+          renderTunePage();
+        }
+      });
+    }
+
+    const tsScanBtn = page.querySelector("#cm-ts-scan");
+    if (tsScanBtn) {
+      tsScanBtn.addEventListener("click", async () => {
+        tsBusy = true;
+        tsErr = false;
+        tsMsg = "Triggering library scan...";
+        renderTunePage();
+        try {
+          const data = await callTuneApi({ op: "scan", full: "0" });
+          if (data) tsCfg = data;
+          tsErr = !(data && data.success);
+          tsMsg = (data && data.message) || "Scan triggered";
+        } catch (err) {
+          tsErr = true;
+          tsMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          tsBusy = false;
+          renderTunePage();
+        }
+      });
+    }
+
+    const tsInitDbBtn = page.querySelector("#cm-ts-initdb");
+    if (tsInitDbBtn) {
+      tsInitDbBtn.addEventListener("click", async () => {
+        const msg = tsBackupBeforeReset
+          ? "Initialize / reset Tune Server database (tune.db and artwork cache)?\n\nA safety backup will be created first in your Backup Directory."
+          : "Initialize / reset Tune Server database WITHOUT creating a backup first?\n\nAll library metadata, playlists, and Tune settings in tune.db will be permanently cleared.";
+        if (!window.confirm(msg)) return;
+        tsBusy = true;
+        tsErr = false;
+        tsMsg = "Resetting Tune Server database...";
+        renderTunePage();
+        try {
+          const data = await callTuneApi({
+            op: "init_db",
+            backup_first: tsBackupBeforeReset ? "1" : "0",
+            keep_artwork: "0"
+          });
+          if (data) tsCfg = data;
+          tsErr = !(data && data.success);
+          tsMsg = (data && data.message) || "Database reset";
+        } catch (err) {
+          tsErr = true;
+          tsMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          tsBusy = false;
+          renderTunePage();
+        }
+      });
+    }
+
+    page.querySelectorAll("[data-ts-restore]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const filename = btn.getAttribute("data-ts-restore");
+        if (!filename) return;
+        if (!window.confirm(`Restore database from ${filename}?\n\nTune Server will restart cleanly and a pre-restore safety backup of the current database will be saved automatically.`)) {
+          return;
+        }
+        tsBusy = true;
+        tsErr = false;
+        tsMsg = `Restoring ${filename}...`;
+        renderTunePage();
+        try {
+          const data = await callTuneApi({ op: "restore_backup", filename });
+          if (data) tsCfg = data;
+          tsErr = !(data && data.success);
+          tsMsg = (data && data.message) || "Restore started";
+          if (data && data.success) startTsJobPoll();
+        } catch (err) {
+          tsErr = true;
+          tsMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          tsBusy = false;
+          renderTunePage();
+        }
+      });
+    });
+
+    page.querySelectorAll("[data-ts-del-bkp]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const filename = btn.getAttribute("data-ts-del-bkp");
+        if (!filename) return;
+        if (!window.confirm(`Delete backup archive ${filename}?`)) return;
+        tsBusy = true;
+        tsErr = false;
+        tsMsg = `Deleting ${filename}...`;
+        renderTunePage();
+        try {
+          const data = await callTuneApi({ op: "delete_backup", filename });
+          if (data) tsCfg = data;
+          tsErr = !(data && data.success);
+          tsMsg = (data && data.message) || "Deleted";
+        } catch (err) {
+          tsErr = true;
+          tsMsg = "Error: " + (err && err.message ? err.message : String(err));
+        } finally {
+          tsBusy = false;
+          renderTunePage();
+        }
+      });
+    });
+
+    const tsLogsBtn = page.querySelector("#cm-ts-logs-btn");
+    if (tsLogsBtn) {
+      tsLogsBtn.addEventListener("click", async () => {
+        tsBusy = true;
+        renderTunePage();
+        try {
+          const data = await callTuneApi({ op: "logs" });
+          tsLogs = data && typeof data.logs === "string" ? data.logs : "";
+        } catch (err) {
+          tsLogs = "Error loading logs: " + (err && err.message ? err.message : String(err));
+        } finally {
+          tsBusy = false;
+          renderTunePage();
+        }
+      });
+    }
+    const tsLogsHide = page.querySelector("#cm-ts-logs-hide");
+    if (tsLogsHide) {
+      tsLogsHide.addEventListener("click", () => {
+        tsLogs = null;
+        renderTunePage();
+      });
+    }
+  }
+
   function tryMount() {
     const path = window.location.pathname;
     const isCelmusperosPage = path === "/celmusperos" || path === "/celmusperos/";
     const isSettingsPage = path.startsWith("/player/celmusperos-settings") || path.startsWith("/system-setting");
     const isRoonAppPage = path === "/celmusperos/apps/roon" || path === "/celmusperos/apps/roon/";
+    const isTuneAppPage = path === "/celmusperos/apps/tune" || path === "/celmusperos/apps/tune/";
     const isMusicAppTabsPage = path.startsWith("/musicapp-setting");
 
     const existing = document.getElementById(PANEL_ID);
@@ -548,6 +1292,22 @@
           roonGrid.appendChild(drvPanel);
         }
         initRoonDriversPanel();
+      }
+    }
+
+    const existingTunePage = document.getElementById(TUNE_PAGE_ID);
+    if (!isTuneAppPage) {
+      if (existingTunePage) existingTunePage.remove();
+      stopTsJobPoll();
+    } else {
+      const host = document.querySelector(".app-settings-page");
+      if (host && (!existingTunePage || existingTunePage.parentElement !== host)) {
+        if (existingTunePage) existingTunePage.remove();
+        const tunePage = document.createElement("section");
+        tunePage.id = TUNE_PAGE_ID;
+        host.appendChild(tunePage);
+        renderTunePage();
+        loadTuneConfig(false);
       }
     }
   }
@@ -667,7 +1427,7 @@
   }
 
   let roonDrvState = null;
-  let roonDrvDraft = { oaat: true, cmsp: true, raatFlac: true };
+  let roonDrvDraft = { oaat: true, cmsp: true, raatFlac: true, blockTelemetry: false };
   let roonDrvBusy = false;
   let roonDrvMsg = "";
   let roonDrvErr = false;
@@ -677,10 +1437,12 @@
     const savedOaat = roonDrvState.oaat_enabled !== "0";
     const savedCmsp = roonDrvState.cmsp_enabled !== "0";
     const savedRaatFlac = roonDrvState.raat_flac_enabled !== "0";
+    const savedBlockTel = roonDrvState.block_telemetry === "1";
     return (
       roonDrvDraft.oaat !== savedOaat ||
       roonDrvDraft.cmsp !== savedCmsp ||
-      roonDrvDraft.raatFlac !== savedRaatFlac
+      roonDrvDraft.raatFlac !== savedRaatFlac ||
+      roonDrvDraft.blockTelemetry !== savedBlockTel
     );
   }
 
@@ -706,40 +1468,62 @@
       : `<span class="cm-badge">Raw PCM on Start</span>`;
   }
 
+  function buildTelemetryBadge(telBlockedLive, savedBlocked, roonRunning, rbRunning, rbTelBlockedLive) {
+    if (roonRunning || rbRunning) {
+      const serverOk = !roonRunning || telBlockedLive;
+      const bridgeOk = !rbRunning || rbTelBlockedLive;
+      if (serverOk && bridgeOk) {
+        return `<span class="cm-badge running">Privacy Active</span>`;
+      }
+      if (telBlockedLive || rbTelBlockedLive) {
+        return `<span class="cm-badge">Partial — Restart Needed</span>`;
+      }
+      return `<span class="cm-badge">Stock Telemetry</span>`;
+    }
+    return savedBlocked
+      ? `<span class="cm-badge">Blocked on Start</span>`
+      : `<span class="cm-badge">Stock</span>`;
+  }
+
   function renderRoonDriversPanel() {
     const panel = document.getElementById(ROON_DRIVERS_PANEL_ID);
     if (!panel) return;
 
     const roonRunning = !!(roonDrvState && roonDrvState.roon_running);
+    const rbRunning = !!(roonDrvState && roonDrvState.roon_bridge_running);
+    const anyRoonRunning = roonRunning || rbRunning;
     const savedOaat = roonDrvState ? roonDrvState.oaat_enabled !== "0" : true;
     const savedCmsp = roonDrvState ? roonDrvState.cmsp_enabled !== "0" : true;
     const savedRaatFlac = roonDrvState ? roonDrvState.raat_flac_enabled !== "0" : true;
+    const savedBlockTel = roonDrvState ? roonDrvState.block_telemetry === "1" : false;
     const oaatLoaded = !!(roonDrvState && roonDrvState.oaat_loaded);
     const cmspLoaded = !!(roonDrvState && roonDrvState.cmsp_loaded);
     const raatFlacDisabledLive = !!(roonDrvState && roonDrvState.raat_flac_disabled_live);
+    const telBlockedLive = !!(roonDrvState && roonDrvState.telemetry_blocked_live);
+    const rbTelBlockedLive = !!(roonDrvState && roonDrvState.roon_bridge_telemetry_blocked_live);
     const dirty = isRoonDrvDirty();
 
     const roonBadge = roonDrvState
       ? `<span class="cm-badge ${roonRunning ? "running" : ""}">${roonRunning ? "Roon Running" : "Roon Stopped"}</span>`
       : "";
-    const applyLabel = roonRunning ? "Save &amp; Restart Roon" : "Save Settings";
+    const applyLabel = anyRoonRunning ? "Save &amp; Restart Roon" : "Save Settings";
     const hintMsg =
       roonDrvMsg ||
       (dirty
-        ? roonRunning
+        ? anyRoonRunning
           ? "Unsaved changes — click Save & Restart Roon to apply."
           : "Unsaved changes — click Save Settings to persist."
         : "");
 
     panel.innerHTML = `
       <div class="cm-header">
-        <div class="cm-title">Roon Server Transport &amp; Drivers ${roonBadge}</div>
+        <div class="cm-title">Roon Server Transport, Drivers &amp; Privacy ${roonBadge}</div>
         <div class="cm-actions">
           <button type="button" class="cm-btn" id="cm-rdrv-refresh" ${roonDrvBusy ? "disabled" : ""}>Refresh</button>
         </div>
       </div>
       <div class="cm-subtitle">
-        Choose which virtual ALSA host drivers start with Roon Server and whether remote RAAT endpoints use FLAC wire compression or raw uncompressed PCM.
+        Configure virtual ALSA host drivers, remote RAAT wire compression, and outbound telemetry / remote-push privacy controls for Roon Server &amp; Roon Bridge.
       </div>
       <div class="cm-list">
         <div class="cm-card ${roonDrvDraft.oaat ? "is-active" : ""}">
@@ -802,6 +1586,26 @@
             ></button>
           </div>
         </div>
+        <div class="cm-card ${roonDrvDraft.blockTelemetry ? "is-active" : ""}">
+          <div class="cm-card-info">
+            <div class="cm-card-name">
+              Block Roon Telemetry &amp; Remote Push
+              ${roonDrvState ? buildTelemetryBadge(telBlockedLive, savedBlockTel, roonRunning, rbRunning, rbTelBlockedLive) : ""}
+            </div>
+            <div class="cm-card-desc">Passes Roon's built-in CLI flags (<code>-nopush=1</code>, Sentry disabled, DeviceMap &amp; 60s event analytics diverted to loopback) to both Roon Server and Roon Bridge. Survives Roon auto-updates; login, metadata, Qobuz/TIDAL, and playback stay unaffected. Trade-off: disables Roon Support remote log pulls and cloud-triggered ARC port-forwarding re-announcements.</div>
+          </div>
+          <div class="cm-card-right">
+            <button
+              type="button"
+              role="switch"
+              aria-checked="${roonDrvDraft.blockTelemetry ? "true" : "false"}"
+              aria-label="Toggle Block Roon Telemetry and Remote Push"
+              class="cm-toggle ${roonDrvDraft.blockTelemetry ? "checked" : ""}"
+              id="cm-rdrv-block-tel"
+              ${roonDrvBusy || !roonDrvState ? "disabled" : ""}
+            ></button>
+          </div>
+        </div>
       </div>
       <div class="cm-rdrv-footer">
         <button type="button" class="cm-btn-primary" id="cm-rdrv-save" ${roonDrvBusy || !roonDrvState ? "disabled" : ""}>${applyLabel}</button>
@@ -839,6 +1643,16 @@
       });
     }
 
+    const blockTelBtn = panel.querySelector("#cm-rdrv-block-tel");
+    if (blockTelBtn) {
+      blockTelBtn.addEventListener("click", () => {
+        roonDrvDraft.blockTelemetry = !roonDrvDraft.blockTelemetry;
+        roonDrvErr = false;
+        roonDrvMsg = "";
+        renderRoonDriversPanel();
+      });
+    }
+
     const refreshBtn = panel.querySelector("#cm-rdrv-refresh");
     if (refreshBtn) {
       refreshBtn.addEventListener("click", () => initRoonDriversPanel());
@@ -849,8 +1663,8 @@
       saveBtn.addEventListener("click", async () => {
         roonDrvBusy = true;
         roonDrvErr = false;
-        roonDrvMsg = roonRunning
-          ? "Saving and restarting Roon Server..."
+        roonDrvMsg = anyRoonRunning
+          ? "Saving and restarting Roon..."
           : "Saving settings...";
         renderRoonDriversPanel();
         try {
@@ -858,13 +1672,15 @@
             op: "save_roon_drivers",
             oaat_driver: roonDrvDraft.oaat ? "1" : "0",
             cmsp_driver: roonDrvDraft.cmsp ? "1" : "0",
-            raat_flac: roonDrvDraft.raatFlac ? "1" : "0"
+            raat_flac: roonDrvDraft.raatFlac ? "1" : "0",
+            block_telemetry: roonDrvDraft.blockTelemetry ? "1" : "0"
           });
           if (data && data.roon_drivers) {
             roonDrvState = data.roon_drivers;
             roonDrvDraft.oaat = roonDrvState.oaat_enabled !== "0";
             roonDrvDraft.cmsp = roonDrvState.cmsp_enabled !== "0";
             roonDrvDraft.raatFlac = roonDrvState.raat_flac_enabled !== "0";
+            roonDrvDraft.blockTelemetry = roonDrvState.block_telemetry === "1";
           }
           roonDrvErr = !(data && data.success);
           roonDrvMsg = (data && data.message) || "Saved";
@@ -891,6 +1707,7 @@
         roonDrvDraft.oaat = roonDrvState.oaat_enabled !== "0";
         roonDrvDraft.cmsp = roonDrvState.cmsp_enabled !== "0";
         roonDrvDraft.raatFlac = roonDrvState.raat_flac_enabled !== "0";
+        roonDrvDraft.blockTelemetry = roonDrvState.block_telemetry === "1";
         roonDrvMsg = "";
       } else {
         roonDrvErr = true;
