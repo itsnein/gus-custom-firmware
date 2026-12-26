@@ -51,3 +51,12 @@ Compiled directly from source inside this repository during `./build.sh`:
 - **CMSP v2 Virtual ALSA Host Driver (`cmsp-alsa-driver/` → `libasound_module_pcm_cmsp.so`, S26):** Pure-Rust virtual ALSA host driver for Roon (`RAATServer`) and ALSA clients targeting remote CMSP v2 (`celmusper-transport`) endpoints.
 - **CelMusper 6.0.0 Native DSD Direct Shim (`s26/src/fix_stream0_dsd.c` → `libfix_stream0_dsd.so`, S26):** Minimal C `LD_PRELOAD` shim stripping `"SPECIAL "` after `"Format: "` on read-only `/proc/asound/card<N>/stream0` opens so CelMusper Player Native DSD Direct works on USB / I2S DACs.
 - **RAATServer Low-RAM Lua C-Buffer GC Shim (`dac/src/raat_memfix.c` → `libraat_memfix.so`, ARMv7 DACs):** Minimal C `LD_PRELOAD` shim feeding `libraatmanager.so`'s untracked `lua_alloc()` packet-buffer bytes into incremental `lua_gc(L, LUA_GCSTEP, kb)` at `lua_newuserdata` GC-safe points so Roon Bridge 2.x never exhausts 256 MB RAM during streaming.
+
+---
+
+## 6. GNU GCC 14 C++ Standard Library (`libstdc++.so.6`, S26 target only)
+- **Upstream Project:** GNU Compiler Collection (`libstdc++6` from official `debian:trixie-slim`, `libstdc++.so.6.0.33`)
+- **Install Path:** `/celmusper/lib/tune/libstdc++.so.6` (private library directory used exclusively by `/etc/init.d/tuneserver` via `LD_LIBRARY_PATH`; stock `/usr/lib/libstdc++.so.6` is untouched)
+- **Purpose:** Provides `CXXABI_1.3.15` (`__cxa_call_terminate`) and `GLIBCXX_3.4.33` required by Tune Server Diretta Edition on S26 (whose stock Buildroot ships GCC 13 `libstdc++.so.6.0.32`).
+- **License:** GNU General Public License v3.0 or later with the GCC Runtime Library Exception 3.1 (**GPL-3.0-or-later WITH GCC-exception-3.1**)
+- **License Text:** https://www.gnu.org/licenses/gcc-exception-3.1.en.html

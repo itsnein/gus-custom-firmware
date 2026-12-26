@@ -22,10 +22,10 @@ A transparent, community-developed patch of official **5.1.0 (`build 2267`)** fo
    - **Squeezelite** (LMS / Lyrion / Daphile, ALSA + DSD/DoP + static FLAC/Vorbis/MAD codecs)
 3. **Real-Time Dual-Core Audio & IRQ Isolation** (`rt_audio_tune.sh`) — splits `eth0` IRQs onto Core 0 and USB/I2S DAC IRQs (`SCHED_FIFO 90`) + `SCHED_FIFO 85` ALSA `MMAP` / `mlockall` playback onto Core 1 for both OAAT and CelMusper Transport.
 4. **CelMusper Transport (CMT) as a Normal Independent Toggle** — no longer stops other receivers or redirects the Web UI into a full-screen takeover.
-5. **Roon Bridge 2.x (.NET 8 + RAAT) Startup, Memory-Exhaustion Fix & Uncompressed Raw PCM UI** — exports `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`, `.NET 8` / `glibc` low-RAM heap constraints, and configurable Web UI modes (**Memory Fix**, **Memory Fix + Uncompressed Raw PCM** via `RAAT_DISABLE_WIRE_FLAC=1`, or **Stock**) in `/etc/init.d/roonbridge`, surviving Roon Bridge auto-updates and displaying the installed Roon Bridge version on the home screen.
+5. **Roon Bridge 2.x (.NET 8 + RAAT) Startup, Memory-Exhaustion Fix, Uncompressed Raw PCM & Telemetry Privacy UI** — exports `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`, `.NET 8` / `glibc` low-RAM heap constraints, configurable Web UI modes (**Memory Fix**, **Memory Fix + Uncompressed Raw PCM** via `RAAT_DISABLE_WIRE_FLAC=1`, or **Stock**), and an opt-in **Block Roon Telemetry & Remote Push** toggle (`-nopush=1 -devicemapserver=http://127.0.0.1:1/`) in `/etc/init.d/roonbridge`, surviving Roon Bridge auto-updates and displaying live verified status.
 6. **CelCast Streaming Volume Mode UI (Default: Fixed)** — defaults `disable_softvol = true` (**Fixed: Bit-Perfect PCM & Native DSD**) with a **Fixed / Software** selector under **Music App Settings → CelCast**.
-7. **Wired Ethernet MTU Setting (`eth0`)** — added under **System Settings → Network** (`1500` / `4096` / `9000` presets + custom `1280–9000`, applied live & saved across reboots).
-8. **OTA 30s CGI Timeout & Static/DHCP Network Switch Fixes** — detaches `install.sh` stdio so upgrades never hit the 30s Web UI timeout on slow Wi-Fi / Windows Docker NAT, and only restarts `CelCast` / `UPnP Server` if they were already running.
+7. **Wired Ethernet MTU Setting (`eth0`, Safely Capped at `1500`)** — added under **System Settings → Network** (`1500` / `1492` / `1400` presets + custom `1280–1500`, applied live & saved across reboots). Also switches the default `wired_mtu` from stock `4096` to `1500` and clamps carried-over `> 1500` values at boot, preventing silent 2-byte RX DMA corruption in Allwinner `sunxi_gmac` (`v2.5.12`) on incoming frames `> 2,042 B`.
+8. **OTA 30s CGI Timeout & Static/DHCP Network / DNS Fixes** — detaches `install.sh` stdio so upgrades never hit the 30s Web UI timeout on slow Wi-Fi / Windows Docker NAT, only restarts `CelCast` / `UPnP Server` if they were already running, tags & clears `/etc/resolv.conf` cleanly on Static ↔ DHCP switches (so stale static DNS never sticks until reboot), and applies edited Static DNS/IP live when Static Network is already active.
 9. **1-Click Official Rollback** — inner rootfs build `2266` (or `999` on DR70) restores official stock `5.1.0` anytime from `www.celaudio.com`.
 
 ---
@@ -69,7 +69,7 @@ Find your PC/Mac's LAN IP address (for example `192.168.1.50`), open a terminal 
 Quick check (optional — works for `R30`, `X30`, `R26II`, `X26III`, `DR70`, `DR80`):
 ```bash
 curl "http://localhost/firmware/R30/build?selftest=1"
-# Expected output: 2271 (on Windows PowerShell use: curl.exe)
+# Expected output: 2272 (on Windows PowerShell use: curl.exe)
 ```
 
 ### 2. Point Your Device's Temporary DNS to Your PC/Mac
@@ -80,7 +80,7 @@ curl "http://localhost/firmware/R30/build?selftest=1"
 ### 3. Run System Upgrade
 
 1. Open Web UI → **System Settings → System → System Upgrade → Check for Update**.
-2. Confirm it shows **`5.1.0-custom-public (build 2271)`**.
+2. Confirm it shows **`5.1.0-custom-public (build 2272)`**.
 3. Click **Upgrade** → wait for **Completed** → click **Reboot**.
 
 ### 4. Stop Docker
