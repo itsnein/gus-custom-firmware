@@ -1469,19 +1469,38 @@
   }
 
   let roonDrvState = null;
-  let roonDrvDraft = { oaat: true, cmsp: true, raatFlac: true, blockTelemetry: false };
+  let roonDrvDraft = { oaat: true, oaatFec: "0", oaatMaxBits: "32", cmsp: true, raatFlac: true, blockTelemetry: false };
   let roonDrvBusy = false;
   let roonDrvMsg = "";
   let roonDrvErr = false;
 
+  function normOaatFec(v) {
+    return v === "16" || v === "8" || v === "4" ? v : "0";
+  }
+
+  function normOaatBits(v) {
+    return v === "24" ? "24" : "32";
+  }
+
+  function fecShortLabel(v) {
+    if (v === "16") return "FEC 6.25%";
+    if (v === "8") return "FEC 12.5%";
+    if (v === "4") return "FEC 25%";
+    return "FEC 0%";
+  }
+
   function isRoonDrvDirty() {
     if (!roonDrvState) return false;
     const savedOaat = roonDrvState.oaat_enabled !== "0";
+    const savedOaatFec = normOaatFec(roonDrvState.oaat_fec);
+    const savedOaatBits = normOaatBits(roonDrvState.oaat_max_bits);
     const savedCmsp = roonDrvState.cmsp_enabled !== "0";
     const savedRaatFlac = roonDrvState.raat_flac_enabled !== "0";
     const savedBlockTel = roonDrvState.block_telemetry === "1";
     return (
       roonDrvDraft.oaat !== savedOaat ||
+      roonDrvDraft.oaatFec !== savedOaatFec ||
+      roonDrvDraft.oaatMaxBits !== savedOaatBits ||
       roonDrvDraft.cmsp !== savedCmsp ||
       roonDrvDraft.raatFlac !== savedRaatFlac ||
       roonDrvDraft.blockTelemetry !== savedBlockTel
@@ -1535,10 +1554,17 @@
     const rbRunning = !!(roonDrvState && roonDrvState.roon_bridge_running);
     const anyRoonRunning = roonRunning || rbRunning;
     const savedOaat = roonDrvState ? roonDrvState.oaat_enabled !== "0" : true;
+    const savedOaatFec = roonDrvState ? normOaatFec(roonDrvState.oaat_fec) : "0";
+    const savedOaatBits = roonDrvState ? normOaatBits(roonDrvState.oaat_max_bits) : "32";
     const savedCmsp = roonDrvState ? roonDrvState.cmsp_enabled !== "0" : true;
     const savedRaatFlac = roonDrvState ? roonDrvState.raat_flac_enabled !== "0" : true;
     const savedBlockTel = roonDrvState ? roonDrvState.block_telemetry === "1" : false;
     const oaatLoaded = !!(roonDrvState && roonDrvState.oaat_loaded);
+    const liveOaatFec = roonDrvState && roonDrvState.oaat_fec_live ? normOaatFec(roonDrvState.oaat_fec_live) : savedOaatFec;
+    const liveOaatBits = roonDrvState && roonDrvState.oaat_max_bits_live ? normOaatBits(roonDrvState.oaat_max_bits_live) : savedOaatBits;
+    const oaatParamsBadge = roonDrvState && (oaatLoaded || savedOaat)
+      ? `<span class="cm-badge">${fecShortLabel(oaatLoaded ? liveOaatFec : savedOaatFec)} &middot; ${oaatLoaded ? liveOaatBits : savedOaatBits}-bit</span>`
+      : "";
     const cmspLoaded = !!(roonDrvState && roonDrvState.cmsp_loaded);
     const raatFlacDisabledLive = !!(roonDrvState && roonDrvState.raat_flac_disabled_live);
     const telBlockedLive = !!(roonDrvState && roonDrvState.telemetry_blocked_live);
@@ -1573,8 +1599,27 @@
             <div class="cm-card-name">
               OAAT Host Driver
               ${roonDrvState ? buildDriverBadge(oaatLoaded, savedOaat, roonRunning) : ""}
+              ${oaatParamsBadge}
             </div>
             <div class="cm-card-desc">Stream bit-perfect PCM (up to 768 kHz) &amp; Native DSD from Roon to OAAT / Tune Bridge endpoints</div>
+            <div class="cm-oaat-subgrid ${roonDrvDraft.oaat ? "" : "is-disabled"}">
+              <label class="cm-oaat-field">
+                <span>FEC Overhead (XOR Parity)</span>
+                <select class="cm-select" id="cm-rdrv-oaat-fec" ${roonDrvBusy || !roonDrvState || !roonDrvDraft.oaat ? "disabled" : ""}>
+                  <option value="0" ${roonDrvDraft.oaatFec === "0" ? "selected" : ""}>0% — Off (Wired LAN, Recommended)</option>
+                  <option value="16" ${roonDrvDraft.oaatFec === "16" ? "selected" : ""}>6.25% — Light (1 parity / 16 pkts)</option>
+                  <option value="8" ${roonDrvDraft.oaatFec === "8" ? "selected" : ""}>12.5% — Medium (1 parity / 8 pkts)</option>
+                  <option value="4" ${roonDrvDraft.oaatFec === "4" ? "selected" : ""}>25% — Strong (Wi-Fi Recommended)</option>
+                </select>
+              </label>
+              <label class="cm-oaat-field">
+                <span>Max PCM Depth (DSD unaffected)</span>
+                <select class="cm-select" id="cm-rdrv-oaat-bits" ${roonDrvBusy || !roonDrvState || !roonDrvDraft.oaat ? "disabled" : ""}>
+                  <option value="32" ${roonDrvDraft.oaatMaxBits === "32" ? "selected" : ""}>32-bit (PCM_S32LE — Default / Roon DSP)</option>
+                  <option value="24" ${roonDrvDraft.oaatMaxBits === "24" ? "selected" : ""}>24-bit (PCM_S24LE — Packed 3-byte, -25% traffic)</option>
+                </select>
+              </label>
+            </div>
           </div>
           <div class="cm-card-right">
             <button
@@ -1665,6 +1710,26 @@
       });
     }
 
+    const oaatFecSel = panel.querySelector("#cm-rdrv-oaat-fec");
+    if (oaatFecSel) {
+      oaatFecSel.addEventListener("change", () => {
+        roonDrvDraft.oaatFec = normOaatFec(oaatFecSel.value);
+        roonDrvErr = false;
+        roonDrvMsg = "";
+        renderRoonDriversPanel();
+      });
+    }
+
+    const oaatBitsSel = panel.querySelector("#cm-rdrv-oaat-bits");
+    if (oaatBitsSel) {
+      oaatBitsSel.addEventListener("change", () => {
+        roonDrvDraft.oaatMaxBits = normOaatBits(oaatBitsSel.value);
+        roonDrvErr = false;
+        roonDrvMsg = "";
+        renderRoonDriversPanel();
+      });
+    }
+
     const cmspBtn = panel.querySelector("#cm-rdrv-cmsp");
     if (cmspBtn) {
       cmspBtn.addEventListener("click", () => {
@@ -1713,6 +1778,8 @@
           const data = await callExtraApi({
             op: "save_roon_drivers",
             oaat_driver: roonDrvDraft.oaat ? "1" : "0",
+            oaat_fec: roonDrvDraft.oaatFec,
+            oaat_max_bits: roonDrvDraft.oaatMaxBits,
             cmsp_driver: roonDrvDraft.cmsp ? "1" : "0",
             raat_flac: roonDrvDraft.raatFlac ? "1" : "0",
             block_telemetry: roonDrvDraft.blockTelemetry ? "1" : "0"
@@ -1720,6 +1787,8 @@
           if (data && data.roon_drivers) {
             roonDrvState = data.roon_drivers;
             roonDrvDraft.oaat = roonDrvState.oaat_enabled !== "0";
+            roonDrvDraft.oaatFec = normOaatFec(roonDrvState.oaat_fec);
+            roonDrvDraft.oaatMaxBits = normOaatBits(roonDrvState.oaat_max_bits);
             roonDrvDraft.cmsp = roonDrvState.cmsp_enabled !== "0";
             roonDrvDraft.raatFlac = roonDrvState.raat_flac_enabled !== "0";
             roonDrvDraft.blockTelemetry = roonDrvState.block_telemetry === "1";
@@ -1747,6 +1816,8 @@
       if (data && data.success && data.roon_drivers) {
         roonDrvState = data.roon_drivers;
         roonDrvDraft.oaat = roonDrvState.oaat_enabled !== "0";
+        roonDrvDraft.oaatFec = normOaatFec(roonDrvState.oaat_fec);
+        roonDrvDraft.oaatMaxBits = normOaatBits(roonDrvState.oaat_max_bits);
         roonDrvDraft.cmsp = roonDrvState.cmsp_enabled !== "0";
         roonDrvDraft.raatFlac = roonDrvState.raat_flac_enabled !== "0";
         roonDrvDraft.blockTelemetry = roonDrvState.block_telemetry === "1";

@@ -142,6 +142,9 @@ def patch_index_html(path: Path, asset_ver: str) -> None:
 
 def patch_celmusperos_conf(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
+    # Allwinner T113 sunxi_gmac v2.5.12 silently drops 2 bytes at offset 2042 on
+    # incoming Ethernet frames > 2042 B (IP MTU > 2028); safe default is 1500.
+    text = text.replace("wired_mtu=4096", "wired_mtu=1500", 1)
     anchor = "hqplayer_naa=1"
     if anchor in text and "scream=" not in text:
         text = text.replace(
@@ -150,6 +153,24 @@ def patch_celmusperos_conf(path: Path) -> None:
             1,
         )
     path.write_text(text, encoding="utf-8")
+
+
+def patch_wired_mtu_sh(path: Path) -> None:
+    """Clamp boot-time wired_mtu > 1500 on Allwinner T113 sunxi_gmac to prevent >2042B RX DMA corruption."""
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    anchor = '    if [ "$original" = "$target" ]; then'
+    if anchor not in text:
+        raise RuntimeError(f"Could not locate MTU comparison anchor in {path}")
+    clamp = (
+        '    if [ "$target" -gt 1500 ]; then\n'
+        '        logger -p user.warning -t wired_mtu "$iface clamping wired_mtu=$target to 1500 (sunxi_gmac corrupts RX frames > 2042B)"\n'
+        '        target=1500\n'
+        '    fi\n'
+        + anchor
+    )
+    path.write_text(text.replace(anchor, clamp, 1), encoding="utf-8")
 
 
 def patch_celcast_conf(path: Path) -> None:
@@ -431,6 +452,7 @@ def build_variant(
         patch_index_html(work / "celmusper/www/index.html", f"{ota_build}-{asset_hash}")
         patch_vue_index_js(work / "celmusper/www/assets/index-Ck-u88Ye.js")
         patch_celmusperos_conf(work / "celmusper/etc.default/celmusperos.conf")
+        patch_wired_mtu_sh(work / "celmusper/sbin/utils/wired_mtu.sh")
         patch_celcast_conf(work / "celmusper/etc.default/celcast.conf")
         patch_celcast_volume_mode_set(work / "celmusper/sbin/musicapps/celcast_volume_mode_set.sh")
         patch_celcast_switch(work / "celmusper/sbin/home/celcast_switch.sh")
@@ -512,7 +534,7 @@ def build_variant(
         "• CelMusper Transport now works as a normal independent toggle without forced page redirect",
         "• Fixed Roon Bridge 2.x startup and RAATServer memory exhaustion with selectable Web UI mode (Memory Fix / Uncompressed Raw PCM / Stock)",
         "• Added CelCast Streaming Volume Mode setting (default: Fixed / Bit-Perfect + DSD)",
-        "• Added Wired Ethernet MTU setting under System Settings -> Network",
+        "• Added Wired Ethernet MTU setting under System Settings -> Network (safely capped at 1500 on Allwinner sunxi_gmac, clamping stock 4096 on boot to prevent silent >2042B RX DMA corruption)",
         "• Fixed Static/DHCP DNS bug (clears stale static /etc/resolv.conf on switch to DHCP and applies edited DNS live when Static mode is already active)",
         "• Fixed OTA installer 30s CGI timeout on slow links / Windows Docker NAT and Static/DHCP switch starting stopped services",
         "• Easy rollback: check for updates from www.celaudio.com to restore official 5.1.0",

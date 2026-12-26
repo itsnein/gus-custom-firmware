@@ -8,7 +8,7 @@
 #   {"op":"save_scream","device":"hw:0,0","mode":"multicast","group":"239.255.77.77","port":"4010","latency":"50","iface":"eno1"}
 #   {"op":"save_oaat","name":"Gustard S26","audio_device":"hw:CARD=Output,DEV=0","dsd":"0","port":"9740"}
 #   {"op":"get_roon_drivers"}
-#   {"op":"save_roon_drivers","oaat_driver":"1|0","cmsp_driver":"1|0","raat_flac":"1|0","block_telemetry":"0|1"}
+#   {"op":"save_roon_drivers","oaat_driver":"1|0","oaat_fec":"0|16|8|4","oaat_max_bits":"24|32","cmsp_driver":"1|0","raat_flac":"1|0","block_telemetry":"0|1"}
 
 source "/celmusper/sbin/utils/platform_utils.sh"
 source "/celmusper/sbin/utils/json_utils.sh"
@@ -81,10 +81,14 @@ read_oaat_conf() {
 
 read_roon_drivers_state() {
     rd_oaat_en=$(get_celmusperos_value "roon_oaat_driver")
+    rd_oaat_fec=$(get_celmusperos_value "roon_oaat_fec")
+    rd_oaat_bits=$(get_celmusperos_value "roon_oaat_max_bits")
     rd_cmsp_en=$(get_celmusperos_value "roon_cmsp_driver")
     rd_raat_flac=$(get_celmusperos_value "roon_raat_flac")
     rd_block_tel=$(get_celmusperos_value "roon_block_telemetry")
     [ "$rd_oaat_en" != "0" ] && rd_oaat_en="1"
+    case "$rd_oaat_fec" in 0|16|8|4) ;; *) rd_oaat_fec="0" ;; esac
+    case "$rd_oaat_bits" in 24|32) ;; *) rd_oaat_bits="32" ;; esac
     [ "$rd_cmsp_en" != "0" ] && rd_cmsp_en="1"
     [ "$rd_raat_flac" != "0" ] && rd_raat_flac="1"
     [ "$rd_block_tel" = "1" ] || rd_block_tel="0"
@@ -99,12 +103,14 @@ read_roon_drivers_state() {
     fi
 
     rd_oaat_loaded="false"
+    rd_oaat_fec_live=""
+    rd_oaat_bits_live=""
     rd_cmsp_loaded="false"
     rd_raat_flac_disabled="false"
     rd_tel_blocked_live="false"
     rd_rb_tel_blocked_live="false"
     if [ "$rd_roon_running" = "true" ] || [ "$rd_rb_running" = "true" ]; then
-        local cfile pid cmd
+        local cfile pid cmd env_f env_b
         for cfile in /proc/[0-9]*/cmdline; do
             [ -r "$cfile" ] || continue
             cmd=$(tr '\0' ' ' < "$cfile" 2>/dev/null) || continue
@@ -114,6 +120,12 @@ read_roon_drivers_state() {
                     pid="${pid%/cmdline}"
                     if grep -q "libasound_module_pcm_oaat.so" "/proc/${pid}/maps" 2>/dev/null; then
                         rd_oaat_loaded="true"
+                        if [ -r "/proc/${pid}/environ" ]; then
+                            env_f=$(tr '\0' '\n' < "/proc/${pid}/environ" 2>/dev/null | sed -n 's/^OAAT_FEC_GROUP_SIZE=//p' | tail -n 1)
+                            env_b=$(tr '\0' '\n' < "/proc/${pid}/environ" 2>/dev/null | sed -n 's/^OAAT_MAX_PCM_BITS=//p' | tail -n 1)
+                            [ -n "$env_f" ] && rd_oaat_fec_live="$env_f"
+                            [ -n "$env_b" ] && rd_oaat_bits_live="$env_b"
+                        fi
                     fi
                     if grep -q "libasound_module_pcm_cmsp.so" "/proc/${pid}/maps" 2>/dev/null; then
                         rd_cmsp_loaded="true"
@@ -150,6 +162,10 @@ emit_roon_drivers() {
   "message": "$(json_esc "$msg")",
   "roon_drivers": {
     "oaat_enabled": "${rd_oaat_en}",
+    "oaat_fec": "${rd_oaat_fec}",
+    "oaat_max_bits": "${rd_oaat_bits}",
+    "oaat_fec_live": "$(json_esc "$rd_oaat_fec_live")",
+    "oaat_max_bits_live": "$(json_esc "$rd_oaat_bits_live")",
     "cmsp_enabled": "${rd_cmsp_en}",
     "raat_flac_enabled": "${rd_raat_flac}",
     "block_telemetry": "${rd_block_tel}",
@@ -373,10 +389,20 @@ EOF
         ;;
     save_roon_drivers)
         n_oaat=$(sanitize_val "$(get_json_value "$JSON_INPUT" "oaat_driver")")
+        n_oaat_fec=$(sanitize_val "$(get_json_value "$JSON_INPUT" "oaat_fec")")
+        n_oaat_bits=$(sanitize_val "$(get_json_value "$JSON_INPUT" "oaat_max_bits")")
         n_cmsp=$(sanitize_val "$(get_json_value "$JSON_INPUT" "cmsp_driver")")
         n_raat_flac=$(sanitize_val "$(get_json_value "$JSON_INPUT" "raat_flac")")
         n_block_tel=$(sanitize_val "$(get_json_value "$JSON_INPUT" "block_telemetry")")
         [ "$n_oaat" != "0" ] && n_oaat="1"
+        if [ -z "$n_oaat_fec" ]; then
+            n_oaat_fec=$(get_celmusperos_value "roon_oaat_fec")
+        fi
+        case "$n_oaat_fec" in 0|16|8|4) ;; *) n_oaat_fec="0" ;; esac
+        if [ -z "$n_oaat_bits" ]; then
+            n_oaat_bits=$(get_celmusperos_value "roon_oaat_max_bits")
+        fi
+        case "$n_oaat_bits" in 24|32) ;; *) n_oaat_bits="32" ;; esac
         [ "$n_cmsp" != "0" ] && n_cmsp="1"
         if [ -z "$n_raat_flac" ]; then
             n_raat_flac=$(get_celmusperos_value "roon_raat_flac")
@@ -388,9 +414,24 @@ EOF
         [ "$n_block_tel" = "1" ] || n_block_tel="0"
 
         set_celmusperos_value "roon_oaat_driver" "$n_oaat"
+        set_celmusperos_value "roon_oaat_fec" "$n_oaat_fec"
+        set_celmusperos_value "roon_oaat_max_bits" "$n_oaat_bits"
         set_celmusperos_value "roon_cmsp_driver" "$n_cmsp"
         set_celmusperos_value "roon_raat_flac" "$n_raat_flac"
         set_celmusperos_value "roon_block_telemetry" "$n_block_tel"
+        # Keep custom /musicapps/celmusper/etc/oaat_driver.toml synced if present
+        if [ -f /musicapps/celmusper/etc/oaat_driver.toml ]; then
+            if grep -q '^[[:space:]]*fec_group_size[[:space:]]*=' /musicapps/celmusper/etc/oaat_driver.toml; then
+                sed -i "s/^[[:space:]]*fec_group_size[[:space:]]*=.*/fec_group_size = ${n_oaat_fec}/" /musicapps/celmusper/etc/oaat_driver.toml
+            else
+                printf '\nfec_group_size = %s\n' "$n_oaat_fec" >> /musicapps/celmusper/etc/oaat_driver.toml
+            fi
+            if grep -q '^[[:space:]]*max_pcm_bits[[:space:]]*=' /musicapps/celmusper/etc/oaat_driver.toml; then
+                sed -i "s/^[[:space:]]*max_pcm_bits[[:space:]]*=.*/max_pcm_bits = ${n_oaat_bits}/" /musicapps/celmusper/etc/oaat_driver.toml
+            else
+                printf 'max_pcm_bits = %s\n' "$n_oaat_bits" >> /musicapps/celmusper/etc/oaat_driver.toml
+            fi
+        fi
         sync
 
         restarted_parts=""
@@ -413,6 +454,9 @@ EOF
                 _ok=1
                 if [ "$rd_roon_running" = "true" ]; then
                     { { [ "$n_oaat" = "1" ] && [ "$rd_oaat_loaded" = "true" ]; } || { [ "$n_oaat" = "0" ] && [ "$rd_oaat_loaded" = "false" ]; }; } || _ok=0
+                    if [ "$n_oaat" = "1" ]; then
+                        { [ "$rd_oaat_fec_live" = "$n_oaat_fec" ] && [ "$rd_oaat_bits_live" = "$n_oaat_bits" ]; } || _ok=0
+                    fi
                     { { [ "$n_cmsp" = "1" ] && [ "$rd_cmsp_loaded" = "true" ]; } || { [ "$n_cmsp" = "0" ] && [ "$rd_cmsp_loaded" = "false" ]; }; } || _ok=0
                     { { [ "$n_raat_flac" = "0" ] && [ "$rd_raat_flac_disabled" = "true" ]; } || { [ "$n_raat_flac" = "1" ] && [ "$rd_raat_flac_disabled" = "false" ]; }; } || _ok=0
                     { { [ "$n_block_tel" = "1" ] && [ "$rd_tel_blocked_live" = "true" ]; } || { [ "$n_block_tel" = "0" ] && [ "$rd_tel_blocked_live" = "false" ]; }; } || _ok=0

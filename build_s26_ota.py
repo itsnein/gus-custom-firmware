@@ -206,7 +206,7 @@ def patch_celmusperos_conf_default(raw: bytes) -> bytes:
             + "\n\n# Tune Server native music server (0=off, 1=on; position: 0=Disk, 1=RAM /tmp)\ntune_server=0\ntune_server_position=0"
             + "\n\n# Scream ALSA receiver (0=off, 1=on)\nscream=0"
             + "\n\n# OAAT / Tune Bridge endpoint (0=off, 1=on)\noaat=0"
-            + "\n\n# Virtual ALSA host drivers loaded with Roon Server (0=off, 1=on)\nroon_oaat_driver=1\nroon_cmsp_driver=1"
+            + "\n\n# Virtual ALSA host drivers loaded with Roon Server (0=off, 1=on)\nroon_oaat_driver=1\nroon_oaat_fec=0\nroon_oaat_max_bits=32\nroon_cmsp_driver=1"
             + "\n\n# RAAT wire FLAC compression for remote endpoints (1=FLAC default, 0=Uncompressed Raw PCM)\nroon_raat_flac=1"
             + "\n\n# Block Roon telemetry, DeviceMap, Sentry & remote push backchannel (0=stock, 1=blocked)\nroon_block_telemetry=0",
             1,
@@ -480,7 +480,23 @@ def patch_roonserver_init(raw: bytes) -> bytes:
         + "        done\n"
         + '        echo "${_v:-$_def}"\n'
         + "    }\n"
+        + "    _roon_drv_val() {\n"
+        + '        _k="$1"\n'
+        + '        _def="$2"\n'
+        + '        _v=""\n'
+        + "        for _f in /musicapps/celmusper/etc/celmusperos.conf /celmusper/etc.default/celmusperos.conf; do\n"
+        + '            if [ -f "$_f" ]; then\n'
+        + '                _v=$(sed -n "s/^[[:space:]]*${_k}[[:space:]]*=[[:space:]]*\\([0-9][0-9]*\\)[[:space:]]*$/\\1/p" "$_f" | tail -n 1)\n'
+        + '                [ -n "$_v" ] && break\n'
+        + "            fi\n"
+        + "        done\n"
+        + '        echo "${_v:-$_def}"\n'
+        + "    }\n"
         + "    _EN_OAAT=$(_roon_drv_flag roon_oaat_driver 1)\n"
+        + "    _OAAT_FEC=$(_roon_drv_val roon_oaat_fec 0)\n"
+        + '    case "$_OAAT_FEC" in 0|16|8|4) ;; *) _OAAT_FEC=0 ;; esac\n'
+        + "    _OAAT_BITS=$(_roon_drv_val roon_oaat_max_bits 32)\n"
+        + '    case "$_OAAT_BITS" in 24|32) ;; *) _OAAT_BITS=32 ;; esac\n'
         + "    _EN_CMSP=$(_roon_drv_flag roon_cmsp_driver 1)\n"
         + "    _EN_RAAT_FLAC=$(_roon_drv_flag roon_raat_flac 1)\n"
         + "    _EN_BLOCK_TEL=$(_roon_drv_flag roon_block_telemetry 0)\n"
@@ -505,10 +521,12 @@ def patch_roonserver_init(raw: bytes) -> bytes:
         + "        elif [ -f /celmusper/etc.default/oaat_driver.toml ]; then\n"
         + '            export OAAT_DRIVER_CONFIG="/celmusper/etc.default/oaat_driver.toml"\n'
         + "        fi\n"
+        + '        export OAAT_FEC_GROUP_SIZE="$_OAAT_FEC"\n'
+        + '        export OAAT_MAX_PCM_BITS="$_OAAT_BITS"\n'
         + '        _CUSTOM_RAAT_PRELOAD="${_CUSTOM_RAAT_PRELOAD:+${_CUSTOM_RAAT_PRELOAD}:}/usr/lib/alsa-lib/libasound_module_pcm_oaat.so"\n'
         + "    fi\n"
         + '    [ -n "$_CUSTOM_RAAT_PRELOAD" ] && export LD_PRELOAD="${_CUSTOM_RAAT_PRELOAD}${LD_PRELOAD:+:$LD_PRELOAD}"\n'
-        + "    unset _CUSTOM_RAAT_PRELOAD _EN_OAAT _EN_CMSP _EN_RAAT_FLAC _EN_BLOCK_TEL\n"
+        + "    unset _CUSTOM_RAAT_PRELOAD _EN_OAAT _OAAT_FEC _OAAT_BITS _EN_CMSP _EN_RAAT_FLAC _EN_BLOCK_TEL\n"
         + "fi"
     )
     text = text.replace(anchor, inject, 1)
@@ -776,7 +794,7 @@ def main() -> int:
         "• Added native Tune Server support (NO Docker): on-device SHA-256 verified Install/Update (Standard & Diretta editions + offline tarball install), live Disk <-> RAM (/tmp) switching, configurable TuneData & TuneBackups, online SQLite Backup/Restore, DB Reset, Rescan & Web UI (:8888)",
         "• Added opt-in Roon Telemetry & Remote-Push Privacy toggle (-nopush=1, disable Sentry, DeviceMap & 60s event analytics) for both Roon Server and Roon Bridge",
         "• Fixed CelMusper Player Native DSD Direct playback on USB / I2S DACs",
-        "• Built-in Roon Server virtual ALSA host drivers for remote OAAT and CMSP v2 endpoints + Web UI toggle for Uncompressed Raw PCM RAAT streaming",
+        "• Built-in Roon Server virtual ALSA host drivers for remote OAAT (with Web UI FEC overhead 0%/6.25%/12.5%/25% & Max PCM 24/32-bit controls) and CMSP v2 endpoints + Web UI toggle for Uncompressed Raw PCM RAAT streaming",
         "• Added real-time core-affinity & IRQ isolation (Core 0 NIC vs dedicated audio core) for S26 OAAT & CelMusper Transport endpoints",
         "• Separate independent toggles for all 10 services (including Tune Server, Scream, and OAAT with bit-perfect hw:0,0 default)",
         "• Bundled open-source Scream (ALSA) and OAAT (Tune Bridge v0.2.9) with inline Web UI configuration",

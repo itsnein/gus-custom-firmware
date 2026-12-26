@@ -929,6 +929,38 @@
   min-height: 16px;
 }
 
+#cm-roon-drivers-panel .cm-oaat-subgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#cm-roon-drivers-panel .cm-oaat-subgrid.is-disabled {
+  opacity: 0.45;
+}
+
+#cm-roon-drivers-panel .cm-oaat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+#cm-roon-drivers-panel .cm-select {
+  padding: 6px 9px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #1a1d24;
+  color: #f3f4f6;
+  width: 100%;
+  box-sizing: border-box;
+}
+
 /* Custom Wired MTU panel on /player/celmusperos-settings */
 #cm-mtu-panel {
   margin: 0 0 20px 0;

@@ -18,7 +18,7 @@
   const VOL_PANEL_ID = "cm-celcast-vol-panel";
   const RB_PANEL_ID = "cm-roonbridge-panel";
   const POLL_MS = 5000;
-  const MTU_PRESETS = [1500, 4096, 9000];
+  const MTU_PRESETS = [1500, 1492, 1400];
 
   const ICONS = {
     cmt: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>',
@@ -660,17 +660,20 @@
   let mtuBusy = false;
   let mtuMsg = "";
   let mtuErr = false;
-  let mtuSelected = "4096";
+  let mtuSelected = "1500";
   let mtuCustomVal = "";
 
   function renderMtuPanel() {
     const panel = document.getElementById(MTU_PANEL_ID);
     if (!panel) return;
     const minMtu = mtuState ? mtuState.min_mtu : 1280;
-    const maxMtu = mtuState ? mtuState.max_mtu : 9000;
+    const maxMtu = mtuState ? mtuState.max_mtu : 1500;
     const iface = mtuState ? mtuState.iface : "eth0";
     const liveBadge = mtuState ? `<span class="cm-badge">Live: ${mtuState.live_mtu}</span>` : "";
-    const savedBadge = mtuState ? `<span class="cm-badge">Saved: ${mtuState.configured_mtu}</span>` : "";
+    const savedNum = mtuState ? Number(mtuState.configured_mtu) : 1500;
+    const savedBadge = mtuState
+      ? `<span class="cm-badge">${savedNum > maxMtu ? `Saved: ${savedNum} (clamped to ${maxMtu} on boot)` : `Saved: ${savedNum}`}</span>`
+      : "";
     const isCustom = mtuSelected === "custom";
 
     panel.innerHTML = `
@@ -678,13 +681,13 @@
         <div class="cm-setting-title">Wired Ethernet MTU (${iface}) ${liveBadge} ${savedBadge}</div>
       </div>
       <div class="cm-setting-sub">
-        Use 1500 for standard ISP routers/mixed LANs, or 4096/9000 if your switch and peers support Jumbo Frames. Valid range: ${minMtu}–${maxMtu}.
+        Capped at ${maxMtu} (valid range: ${minMtu}–${maxMtu}): Allwinner <code>sunxi_gmac</code> RX DMA silently drops 2 bytes on incoming frames &gt; 2042 B when jumbo frames are enabled.
       </div>
       <div class="cm-mtu-row">
         <select class="cm-select" id="cm-mtu-select" ${mtuBusy ? "disabled" : ""}>
-          <option value="1500" ${mtuSelected === "1500" ? "selected" : ""}>1500 — Standard Ethernet (Recommended)</option>
-          <option value="4096" ${mtuSelected === "4096" ? "selected" : ""}>4096 — CelMusperOS 5.1 Default (Jumbo 4K)</option>
-          <option value="9000" ${mtuSelected === "9000" ? "selected" : ""}>9000 — Jumbo Frames (9K)</option>
+          <option value="1500" ${mtuSelected === "1500" ? "selected" : ""}>1500 — Standard Ethernet (Recommended, Max Safe)</option>
+          <option value="1492" ${mtuSelected === "1492" ? "selected" : ""}>1492 — PPPoE</option>
+          <option value="1400" ${mtuSelected === "1400" ? "selected" : ""}>1400 — VPN / Tunneled LAN</option>
           <option value="custom" ${isCustom ? "selected" : ""}>Custom...</option>
         </select>
         ${isCustom ? `<input type="number" class="cm-input" id="cm-mtu-custom" min="${minMtu}" max="${maxMtu}" value="${escAttr(mtuCustomVal)}" placeholder="${minMtu}-${maxMtu}" ${mtuBusy ? "disabled" : ""}>` : ""}
@@ -742,8 +745,13 @@
       const data = await postJson(MTU_ACTION_URL, { op: "status" });
       mtuState = data;
       const cur = Number(data.configured_mtu);
-      if (MTU_PRESETS.includes(cur)) mtuSelected = String(cur);
-      else {
+      const maxMtu = Number(data.max_mtu) || 1500;
+      if (cur > maxMtu) {
+        mtuSelected = String(maxMtu);
+        mtuCustomVal = "";
+      } else if (MTU_PRESETS.includes(cur)) {
+        mtuSelected = String(cur);
+      } else {
         mtuSelected = "custom";
         mtuCustomVal = String(cur);
       }
