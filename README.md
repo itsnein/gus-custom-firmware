@@ -60,12 +60,15 @@ A **free, non-commercial, community-driven firmware project** that fixes stock f
 
 *(Live-tested on **R30**; all six models share the exact same official `5.1.0` system.)*
 
+- **Added OAAT (Tune Bridge)** — high-res PCM (up to 768 kHz) and Native DSD receiver for Tune Server and Roon on S26
+
+- **Added Squeezelite** — receiver for Lyrion Music Server (LMS) and Daphile
+
+- **Added Scream** — network audio receiver for Windows PCs
+
 - **Added independent on/off toggles for all 7 music receivers:**
   - Turn any receiver on or off individually and configure it in the Web UI
-  - Keeps all stock receivers (**CelCast**, **Roon Bridge**, **HQPlayer NAA**, **CelMusper Transport**)
-  - Added **OAAT (Tune Bridge)** — high-res PCM (up to 768 kHz) and Native DSD receiver for Tune Server and Roon on S26
-  - Added **Squeezelite** — receiver for Lyrion Music Server (LMS) and Daphile
-  - Added **Scream** — network audio receiver for Windows PCs
+  - Covers all stock and added receivers (**CelCast**, **Roon Bridge**, **HQPlayer NAA**, **CelMusper Transport**, **OAAT**, **Squeezelite**, **Scream**)
 
 - **Improved CelMusper Transport behavior:**
   - Works like a normal independent toggle
