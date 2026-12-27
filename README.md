@@ -77,8 +77,9 @@ A **free, non-commercial, community-driven firmware project** that fixes stock f
 - **Added dedicated audio playback optimization:**
   - Separates network traffic and audio output onto separate processor cores for smoother, lower-jitter playback on OAAT and CelMusper Transport
 
-- **Improved Roon Bridge stability, audio modes, and privacy:**
-  - Fixed Roon Bridge startup failures and long-session memory crashes
+- **Fixed latest Roon Bridge (`2.71`+) and added audio & privacy controls:**
+  - Latest Roon Bridge (`2.71`+) now works — fixes startup failures introduced when Roon moved to the new `.NET` runtime
+  - Fixed long-session memory crashes during extended playback
   - Added mode selector: **Memory Fix**, **Memory Fix + Uncompressed Raw PCM**, or **Stock**
   - Added feature to stop sending Roon Bridge telemetry (remote push commands and background usage data)
   - Settings survive Roon Bridge self-updates automatically
