@@ -4,7 +4,10 @@
 
 controller_name = "S26 (Roon OAAT)"
 clock_port = 9742
-fec_group_size = 4
+# XOR FEC group size: 0=off (wired LAN recommended), 16=6.25%, 8=12.5%, 4=25% (Wi-Fi recommended)
+fec_group_size = 0
+# Max PCM bit depth advertised to ALSA/Roon: 32 (PCM_S32LE default) or 24 (packed 3-byte PCM_S24LE, -25% traffic)
+max_pcm_bits = 32
 play_delay_ms = 250
 
 # Automatically discover all active OAAT (tune-bridge) endpoints on the LAN via mDNS

@@ -39,6 +39,10 @@ KNOWN_OSS_BINARIES = {
         "CelMusper 6.0.0 Native DSD Direct stream0 LD_PRELOAD shim (open-source, Apache-2.0, x86_64)",
         "https://github.com/itsnein/gus-custom-firmware (s26/src/fix_stream0_dsd.c, compiled from source)",
     ),
+    "./celmusper/lib/tune/libstdc++.so.6": (
+        "GNU GCC 14 libstdc++ runtime (open-source, GPL-3.0-or-later WITH GCC-exception-3.1, x86_64; private runtime for Tune Server Diretta Edition)",
+        "https://gcc.gnu.org/ (Debian Trixie libstdc++6, provides CXXABI_1.3.15 / GLIBCXX_3.4.33)",
+    ),
 }
 
 

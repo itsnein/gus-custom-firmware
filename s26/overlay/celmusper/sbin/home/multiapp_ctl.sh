@@ -5,7 +5,7 @@
 # Invoked via POST /api/action?action=/celmusper/sbin/home/multiapp_ctl.sh
 # Stdin JSON:
 #   {"op":"status"}
-#   {"op":"set","service":"celmusper|celcast|roon_server|roon_bridge|hqplayer_naa|cmt|upnp_server|scream|oaat","enabled":"1|0"}
+#   {"op":"set","service":"celmusper|celcast|roon_server|roon_bridge|tune_server|hqplayer_naa|cmt|upnp_server|scream|oaat","enabled":"1|0"}
 #   {"op":"all_off"}
 #
 # Each service is completely independent: turning one ON never stops others,
@@ -37,6 +37,7 @@ is_svc_active() {
         celcast)      cel_is_active celcast ;;
         roon_server)  is_roon_server_active ;;
         roon_bridge)  cel_is_active roonbridge ;;
+        tune_server)  cel_is_active tuneserver ;;
         hqplayer_naa) cel_is_active networkaudio ;;
         cmt)          cel_is_active cmt ;;
         upnp_server)  cel_is_active minidlna ;;
@@ -55,10 +56,11 @@ set_service() {
             # playback is unlocked (no E_ENDPOINT_LOCKED), then restore any other
             # co-running services that the stock arbiter may have stopped.
             if [ "$val" = "1" ]; then
-                local was_cc=0 was_rs=0 was_rb=0 was_naa=0 was_cmt=0 was_upnp=0 was_sc=0 was_oa=0
+                local was_cc=0 was_rs=0 was_rb=0 was_ts=0 was_naa=0 was_cmt=0 was_upnp=0 was_sc=0 was_oa=0
                 is_svc_active celcast      && was_cc=1
                 is_svc_active roon_server  && was_rs=1
                 is_svc_active roon_bridge  && was_rb=1
+                is_svc_active tune_server  && was_ts=1
                 is_svc_active hqplayer_naa && was_naa=1
                 is_svc_active cmt          && was_cmt=1
                 is_svc_active upnp_server  && was_upnp=1
@@ -72,6 +74,7 @@ set_service() {
                 [ "$was_cc" -eq 1 ]   && ! is_svc_active celcast      && set_service celcast 1
                 [ "$was_rs" -eq 1 ]   && ! is_svc_active roon_server  && set_service roon_server 1
                 [ "$was_rb" -eq 1 ]   && ! is_svc_active roon_bridge  && set_service roon_bridge 1
+                [ "$was_ts" -eq 1 ]   && ! is_svc_active tune_server  && set_service tune_server 1
                 [ "$was_naa" -eq 1 ]  && ! is_svc_active hqplayer_naa && set_service hqplayer_naa 1
                 [ "$was_cmt" -eq 1 ]  && ! is_svc_active cmt          && set_service cmt 1
                 [ "$was_upnp" -eq 1 ] && ! is_svc_active upnp_server  && set_service upnp_server 1
@@ -112,6 +115,22 @@ set_service() {
             else
                 cel_stop roonbridge
                 set_celmusperos_value "roon_bridge" "0"
+            fi
+            ;;
+        tune_server)
+            if [ "$val" = "1" ]; then
+                if [ ! -x "/musicapps/TuneServer/tune-server" ]; then
+                    SET_ERROR_MSG="Tune Server is not installed yet — open Tune Server (>) and click Install"
+                    return 2
+                fi
+                if ! cel_start tuneserver; then
+                    SET_ERROR_MSG="Failed to start Tune Server (see /var/log/tuneserver.log)"
+                    return 2
+                fi
+                set_celmusperos_value "tune_server" "1"
+            else
+                cel_stop tuneserver
+                set_celmusperos_value "tune_server" "0"
             fi
             ;;
         hqplayer_naa)
@@ -180,28 +199,45 @@ conf_bool_json() {
 
 emit_status() {
     local ok="$1" msg="$2"
-    local cm_act cc_act rs_act rb_act naa_act cmt_act upnp_act sc_act oa_act
+    local cm_act cc_act rs_act rb_act ts_act naa_act cmt_act upnp_act sc_act oa_act
     cm_act=$(bool_json is_svc_active celmusper)
     cc_act=$(bool_json is_svc_active celcast)
     rs_act=$(bool_json is_svc_active roon_server)
     rb_act=$(bool_json is_svc_active roon_bridge)
+    ts_act=$(bool_json is_svc_active tune_server)
     naa_act=$(bool_json is_svc_active hqplayer_naa)
     cmt_act=$(bool_json is_svc_active cmt)
     upnp_act=$(bool_json is_svc_active upnp_server)
     sc_act=$(bool_json is_svc_active scream)
     oa_act=$(bool_json is_svc_active oaat)
 
-    local cm_en cc_en rs_en rb_en naa_en upnp_en sc_en oa_en rs_pos
+    local cm_en cc_en rs_en rb_en ts_en naa_en upnp_en sc_en oa_en rs_pos ts_pos
     cm_en=$(conf_bool_json celmusper)
     cc_en=$(conf_bool_json celcast)
     rs_en=$(conf_bool_json roon_server)
     rb_en=$(conf_bool_json roon_bridge)
+    ts_en=$(conf_bool_json tune_server)
     naa_en=$(conf_bool_json hqplayer_naa)
     upnp_en=$(conf_bool_json upnp_server)
     sc_en=$(conf_bool_json scream)
     oa_en=$(conf_bool_json oaat)
     rs_pos=$(get_celmusperos_value "roon_server_position")
     [ -z "$rs_pos" ] && rs_pos="0"
+    ts_pos=$(get_celmusperos_value "tune_server_position")
+    [ "$ts_pos" = "1" ] || ts_pos="0"
+
+    local ts_inst="false" ts_ver="" ts_flv="standard" ts_port="8888"
+    if [ -x "/musicapps/TuneServer/tune-server" ]; then
+        ts_inst="true"
+        ts_ver=$(cat /musicapps/TuneServer/.installed_version 2>/dev/null | tr -d '\r\n"\\' || true)
+        ts_flv=$(cat /musicapps/TuneServer/.installed_flavor 2>/dev/null | tr -d '\r\n"\\' || true)
+        [ -z "$ts_flv" ] && ts_flv="standard"
+    fi
+    if [ -f "/musicapps/celmusper/etc/tuneserver.conf" ]; then
+        local _p
+        _p=$(sed -n 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' /musicapps/celmusper/etc/tuneserver.conf | tail -n 1)
+        [ -n "$_p" ] && ts_port="$_p"
+    fi
 
     cat <<EOF
 {
@@ -212,6 +248,7 @@ emit_status() {
     "celcast":      { "active": ${cc_act},   "enabled": ${cc_en} },
     "roon_server":  { "active": ${rs_act},   "enabled": ${rs_en}, "position": "${rs_pos}" },
     "roon_bridge":  { "active": ${rb_act},   "enabled": ${rb_en} },
+    "tune_server":  { "active": ${ts_act},   "enabled": ${ts_en}, "installed": ${ts_inst}, "position": "${ts_pos}", "port": "${ts_port}", "version": "${ts_ver}", "flavor": "${ts_flv}" },
     "hqplayer_naa": { "active": ${naa_act},  "enabled": ${naa_en} },
     "cmt":          { "active": ${cmt_act},  "enabled": ${cmt_act} },
     "upnp_server":  { "active": ${upnp_act}, "enabled": ${upnp_en} },
@@ -231,8 +268,9 @@ case "$OP" in
             emit_status false "Invalid service or enabled value"
             exit 0
         fi
+        SET_ERROR_MSG=""
         if ! set_service "$SVC" "$ENABLED"; then
-            emit_status false "Unknown service: ${SVC}"
+            emit_status false "${SET_ERROR_MSG:-Unknown service: ${SVC}}"
             exit 0
         fi
         sleep 1
@@ -240,7 +278,7 @@ case "$OP" in
         emit_status true "Updated ${SVC}=${ENABLED}"
         ;;
     all_off)
-        for s in celcast roon_server roon_bridge hqplayer_naa cmt upnp_server scream oaat celmusper; do
+        for s in celcast roon_server roon_bridge tune_server hqplayer_naa cmt upnp_server scream oaat celmusper; do
             set_service "$s" "0"
         done
         sleep 1

@@ -18,7 +18,7 @@
   const VOL_PANEL_ID = "cm-celcast-vol-panel";
   const RB_PANEL_ID = "cm-roonbridge-panel";
   const POLL_MS = 5000;
-  const MTU_PRESETS = [1500, 4096, 9000];
+  const MTU_PRESETS = [1500, 1492, 1400];
 
   const ICONS = {
     cmt: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>',
@@ -545,6 +545,7 @@
   // ---- Roon Bridge Runtime & Wire Mode card (/musicapp-setting -> Roon Bridge tab) ----
   let rbState = null;
   let rbMode = "memfix";
+  let rbBlockTelemetry = false;
   let rbBusy = false;
   let rbMsg = "";
   let rbErr = false;
@@ -552,19 +553,23 @@
   function rbLiveBadgeHtml() {
     if (!rbState) return "";
     if (!rbState.running) return `<span class="cm-badge">Stopped</span>`;
+    let modeTxt = "Live: Stock";
     if (rbState.memfix_loaded && rbState.raw_pcm_active) {
-      return `<span class="cm-badge">Live: MemFix + Raw PCM</span>`;
+      modeTxt = "Live: MemFix + Raw PCM";
+    } else if (rbState.memfix_loaded) {
+      modeTxt = "Live: MemFix (FLAC)";
     }
-    if (rbState.memfix_loaded) {
-      return `<span class="cm-badge">Live: MemFix (FLAC)</span>`;
-    }
-    return `<span class="cm-badge">Live: Stock</span>`;
+    const telBadge = rbState.telemetry_blocked_live
+      ? ` <span class="cm-badge">Privacy: ON</span>`
+      : "";
+    return `<span class="cm-badge">${modeTxt}</span>${telBadge}`;
   }
 
   function renderRbPanel() {
     const panel = document.getElementById(RB_PANEL_ID);
     if (!panel) return;
     const savedMode = rbState && rbState.mode ? rbState.mode : rbMode;
+    const savedTel = rbState ? rbState.block_telemetry === "1" : rbBlockTelemetry;
     const savedLabel =
       savedMode === "memfix_raw_pcm"
         ? "MemFix + Raw PCM"
@@ -574,7 +579,7 @@
     const applyLabel = rbState && rbState.running ? "Apply &amp; Restart" : "Save";
     panel.innerHTML = `
       <div class="cm-setting-header">
-        <div class="cm-setting-title">Roon Bridge Runtime &amp; Wire Mode ${rbLiveBadgeHtml()} <span class="cm-badge">Saved: ${savedLabel}</span></div>
+        <div class="cm-setting-title">Roon Bridge Runtime, Wire Mode &amp; Privacy ${rbLiveBadgeHtml()} <span class="cm-badge">Saved: ${savedLabel}${savedTel ? " + Privacy" : ""}</span></div>
       </div>
       <div class="cm-setting-sub">
         <strong>Memory Fix</strong> preloads <code>libraat_memfix.so</code> to prevent RAATServer's Lua buffer leak on 256&nbsp;MB boards.
@@ -589,10 +594,19 @@
         </select>
         <button type="button" class="cm-btn-primary" id="cm-rb-apply" ${rbBusy ? "disabled" : ""}>${applyLabel}</button>
       </div>
+      <label class="cm-rb-privacy-check">
+        <input type="checkbox" id="cm-rb-block-tel" ${rbBlockTelemetry ? "checked" : ""} ${rbBusy ? "disabled" : ""}>
+        <span>
+          <strong>Block Roon Telemetry &amp; Remote Push</strong> (<code>-nopush=1</code>, disable DeviceMap) —
+          stops outbound RoonPush remote support backchannel and hardware/ALSA inventory uploads on this DAC bridge. Survives Roon Bridge auto-updates; playback and Roon discovery stay unaffected. Trade-off: disables Roon Support remote log pulls.
+        </span>
+      </label>
       <div class="cm-status-msg ${rbErr ? "error" : ""}">${escAttr(rbMsg)}</div>
     `;
     const sel = panel.querySelector("#cm-rb-select");
     if (sel) sel.addEventListener("change", () => { rbMode = sel.value; });
+    const telChk = panel.querySelector("#cm-rb-block-tel");
+    if (telChk) telChk.addEventListener("change", () => { rbBlockTelemetry = !!telChk.checked; });
     const applyBtn = panel.querySelector("#cm-rb-apply");
     if (applyBtn) {
       applyBtn.addEventListener("click", async () => {
@@ -601,10 +615,15 @@
         rbMsg = rbState && rbState.running ? "Saving and restarting Roon Bridge..." : "Saving settings...";
         renderRbPanel();
         try {
-          const data = await postJson(EXTRA_ACTION_URL, { op: "save_roon_bridge", mode: rbMode });
+          const data = await postJson(EXTRA_ACTION_URL, {
+            op: "save_roon_bridge",
+            mode: rbMode,
+            block_telemetry: rbBlockTelemetry ? "1" : "0"
+          });
           if (data && data.roon_bridge) {
             rbState = data.roon_bridge;
             if (data.roon_bridge.mode) rbMode = data.roon_bridge.mode;
+            rbBlockTelemetry = data.roon_bridge.block_telemetry === "1";
           }
           rbErr = !(data && data.success);
           rbMsg = (data && data.message) || "Updated";
@@ -626,6 +645,7 @@
       if (data && data.roon_bridge) {
         rbState = data.roon_bridge;
         if (data.roon_bridge.mode) rbMode = data.roon_bridge.mode;
+        rbBlockTelemetry = data.roon_bridge.block_telemetry === "1";
       }
       renderRbPanel();
     } catch (_) {
@@ -640,17 +660,20 @@
   let mtuBusy = false;
   let mtuMsg = "";
   let mtuErr = false;
-  let mtuSelected = "4096";
+  let mtuSelected = "1500";
   let mtuCustomVal = "";
 
   function renderMtuPanel() {
     const panel = document.getElementById(MTU_PANEL_ID);
     if (!panel) return;
     const minMtu = mtuState ? mtuState.min_mtu : 1280;
-    const maxMtu = mtuState ? mtuState.max_mtu : 9000;
+    const maxMtu = mtuState ? mtuState.max_mtu : 1500;
     const iface = mtuState ? mtuState.iface : "eth0";
     const liveBadge = mtuState ? `<span class="cm-badge">Live: ${mtuState.live_mtu}</span>` : "";
-    const savedBadge = mtuState ? `<span class="cm-badge">Saved: ${mtuState.configured_mtu}</span>` : "";
+    const savedNum = mtuState ? Number(mtuState.configured_mtu) : 1500;
+    const savedBadge = mtuState
+      ? `<span class="cm-badge">${savedNum > maxMtu ? `Saved: ${savedNum} (clamped to ${maxMtu} on boot)` : `Saved: ${savedNum}`}</span>`
+      : "";
     const isCustom = mtuSelected === "custom";
 
     panel.innerHTML = `
@@ -658,13 +681,13 @@
         <div class="cm-setting-title">Wired Ethernet MTU (${iface}) ${liveBadge} ${savedBadge}</div>
       </div>
       <div class="cm-setting-sub">
-        Use 1500 for standard ISP routers/mixed LANs, or 4096/9000 if your switch and peers support Jumbo Frames. Valid range: ${minMtu}–${maxMtu}.
+        Capped at ${maxMtu} (valid range: ${minMtu}–${maxMtu}): Allwinner <code>sunxi_gmac</code> RX DMA silently drops 2 bytes on incoming frames &gt; 2042 B when jumbo frames are enabled.
       </div>
       <div class="cm-mtu-row">
         <select class="cm-select" id="cm-mtu-select" ${mtuBusy ? "disabled" : ""}>
-          <option value="1500" ${mtuSelected === "1500" ? "selected" : ""}>1500 — Standard Ethernet (Recommended)</option>
-          <option value="4096" ${mtuSelected === "4096" ? "selected" : ""}>4096 — CelMusperOS 5.1 Default (Jumbo 4K)</option>
-          <option value="9000" ${mtuSelected === "9000" ? "selected" : ""}>9000 — Jumbo Frames (9K)</option>
+          <option value="1500" ${mtuSelected === "1500" ? "selected" : ""}>1500 — Standard Ethernet (Recommended, Max Safe)</option>
+          <option value="1492" ${mtuSelected === "1492" ? "selected" : ""}>1492 — PPPoE</option>
+          <option value="1400" ${mtuSelected === "1400" ? "selected" : ""}>1400 — VPN / Tunneled LAN</option>
           <option value="custom" ${isCustom ? "selected" : ""}>Custom...</option>
         </select>
         ${isCustom ? `<input type="number" class="cm-input" id="cm-mtu-custom" min="${minMtu}" max="${maxMtu}" value="${escAttr(mtuCustomVal)}" placeholder="${minMtu}-${maxMtu}" ${mtuBusy ? "disabled" : ""}>` : ""}
@@ -722,8 +745,13 @@
       const data = await postJson(MTU_ACTION_URL, { op: "status" });
       mtuState = data;
       const cur = Number(data.configured_mtu);
-      if (MTU_PRESETS.includes(cur)) mtuSelected = String(cur);
-      else {
+      const maxMtu = Number(data.max_mtu) || 1500;
+      if (cur > maxMtu) {
+        mtuSelected = String(maxMtu);
+        mtuCustomVal = "";
+      } else if (MTU_PRESETS.includes(cur)) {
+        mtuSelected = String(cur);
+      } else {
         mtuSelected = "custom";
         mtuCustomVal = String(cur);
       }

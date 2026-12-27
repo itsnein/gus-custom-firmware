@@ -10,8 +10,11 @@
 source "/celmusper/sbin/utils/config_utils.sh"
 source "/celmusper/sbin/utils/json_utils.sh"
 
+# Capped at 1500: Allwinner T113 sunxi_gmac (v2.5.12) RX DMA drops 2 bytes at offset
+# 2042 on any incoming Ethernet frame > 2042 B (IP MTU > 2028), silently corrupting
+# jumbo-frame audio/data while hardware rx-checksumming masks the error.
 MIN_MTU=1280
-MAX_MTU=9000
+MAX_MTU=1500
 
 detect_iface() {
     if [ -d /sys/class/net/eth0 ]; then
@@ -34,13 +37,13 @@ NEW_MTU=$(get_json_value "$JSON_INPUT" "mtu")
 [ -z "$OP" ] && OP="status"
 
 get_live_mtu() {
-    cat "/sys/class/net/${IFACE}/mtu" 2>/dev/null || echo "4096"
+    cat "/sys/class/net/${IFACE}/mtu" 2>/dev/null || echo "1500"
 }
 
 get_conf_mtu() {
     local v
     v=$(get_celmusperos_value "wired_mtu" 2>/dev/null)
-    [ -z "$v" ] && v="4096"
+    [ -z "$v" ] && v="1500"
     echo "$v"
 }
 

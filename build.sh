@@ -17,8 +17,8 @@ set -euo pipefail
 #   5. Bundle rebuild scripts + source/ into the output folder (and optionally a .zip).
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
-S26_BUILD="2280"
-DAC_BUILD="2271"
+S26_BUILD="2281"
+DAC_BUILD="2272"
 
 if [ $# -lt 1 ]; then
     echo "Usage: $0 <s26|dac|all> [--zip] [--no-verify] [--skip-bins] [--stock-dir PATH]" >&2
@@ -181,7 +181,10 @@ build_dac() {
 case "${TARGET}" in
     s26) build_s26 ;;
     dac) build_dac ;;
-    all) build_s26 && build_dac ;;
+    all)
+        build_s26
+        build_dac
+        ;;
     *)
         echo "Unknown target: ${TARGET} (expected s26, dac, or all)" >&2
         exit 1
