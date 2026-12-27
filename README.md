@@ -16,71 +16,81 @@ A **free, non-commercial, community-driven firmware project** that fixes stock f
 
 ### S26 (based on official `6.0.0` → custom build `2281`)
 
-- **Added Tune Server support** — install, update, and use Tune Server directly from the Web UI:
-  - Choose between **Disk** or **RAM** mode (similar to Roon) and switch live without rebooting
-  - Dedicated, rich configuration page with one-click database backup & restore, library rescan, log viewer, and direct shortcut to the Tune Web UI
-  - Supports both **Standard** and **Diretta** editions (plus offline install from local storage)
-  - Downloaded directly from Tune on demand — nothing proprietary is bundled into the firmware
+- **Added Tune Server support** — install, update, and run Tune Server directly from the Web UI:
+  - Disk and RAM modes similar to Roon, with live switching (no reboot)
+  - Rich dedicated configuration page (database backup & restore, library rescan, log viewer, direct Web UI shortcut)
+  - Standard and Diretta editions supported (plus offline install from local storage)
+  - Downloaded on demand from Tune — no proprietary binaries bundled in the firmware
 
-- **Added Roon privacy & telemetry blocker** — opt-in toggle to stop Roon Server and Roon Bridge from sending background data, including:
-  - Remote push commands
-  - Remote log and crash report access
-  - Background usage telemetry and analytics
-  - Music playback, library, Qobuz, and TIDAL continue working normally
+- **Added feature to stop sending Roon telemetry** (for both Roon Server and Roon Bridge):
+  - Blocks remote push commands
+  - Blocks remote log and crash report access
+  - Blocks background usage telemetry and analytics
+  - Playback, library, Qobuz, and TIDAL continue working normally
 
-- **Stream directly from Roon to OAAT and CelMusper Transport DACs** — play bit-perfect high-res PCM (up to 768 kHz) and Native DSD (up to DSD512) straight from Roon to compatible network DACs (such as the R30):
-  - Compatible DACs appear automatically in Roon when online and disappear when turned off
-  - Simple Roon settings for network packet protection (`0%` recommended for wired Ethernet, up to `25%` for Wi-Fi) and `24-bit` vs. `32-bit` PCM output
-  - Option to disable Roon's stream compression and send **raw, uncompressed PCM audio** over the network
+- **Added possibility to play from Roon to OAAT (Tune) and CelMusper Transport endpoints:**
+  - High-res bit-perfect ALSA drivers with Native DSD support (up to 768 kHz PCM and DSD512)
+  - Automatic endpoint discovery (compatible DACs appear in Roon when online and hide when turned off)
+  - Configurable network packet protection (`0%` for wired Ethernet up to `25%` for Wi-Fi) and `24-bit` / `32-bit` PCM output
+  - Option to disable Roon stream compression and send uncompressed raw PCM
 
-- **Fixed Native DSD playback in CelMusper Player** — resolves issues where DSD Direct (Native) playback failed on connected USB and I2S DACs
+- **Added independent on/off toggles for all 10 music services:**
+  - Turn any service on or off individually without interrupting others
+  - Added built-in **Tune Server**, **Scream** (Windows/PC network audio receiver), and **OAAT (Tune Bridge)** receiver
+  - Expandable configuration panels right in the Web UI
+  - Audio playback optimization separating network traffic from audio output when using S26 as a receiver
 
-- **Independent toggles for all 10 music services** — enable or disable any service on its own without interrupting the others:
-  - Adds built-in **Tune Server**, **Scream** (PC/Windows network audio receiver), and **OAAT (Tune Bridge)** receiver alongside the stock apps
-  - Each receiver has its own expandable settings panel in the Web UI
-  - Built-in audio optimization separates network traffic from audio playback for smoother, lower-jitter sound when using the S26 as a receiver
+- **Fixed Native DSD (DSD Direct) playback in CelMusper Player** on USB and I2S DACs
 
-- **Qobuz Connect enabled** — unlocked in CelCast settings
+- **Enabled Qobuz Connect** in CelCast settings
 
-- **Live Roon Server Disk ↔ RAM switching** — switch Roon Server between Disk and RAM mode anytime without rebooting
+- **Added live Roon Server Disk ↔ RAM switching** without rebooting
 
-- **Everyday usability & network fixes:**
-  - Open any app's settings page directly, even while another music app is running
-  - Services remember their on/off state after a reboot and shut down cleanly without losing data
-  - Roon Bridge defaults to Disk mode so Roon updates survive reboots
-  - Added Wired Ethernet packet size (MTU) option in Network settings
-  - Fixed Static / Automatic (DHCP) network switching so changing DNS or returning to automatic settings takes effect immediately without rebooting, and stopped apps stay off
-  - Fixed update timeouts on slower network connections
+- **Added usability, reliability, and network fixes:**
+  - Direct access to any app's settings page even while another app is active
+  - Services remember their on/off state after reboot and shut down cleanly
+  - Roon Bridge defaults to Disk mode so updates survive reboots
+  - Added Wired Ethernet packet size (MTU) setting in Network settings
+  - Fixed Static / Automatic (DHCP) DNS switching so changes apply immediately without rebooting, and stopped apps stay off
+  - Fixed firmware upgrade timeouts on slower connections
 
-- **Easy 1-click return to official firmware** — roll back to official `6.0.0` anytime using the standard **Check for Update** button in the Web UI
+- **Added 1-click return to official firmware** — restore official `6.0.0` anytime via **Check for Update**
 
 ### R30 and Supported Network DACs — X30, R26II, X26III, DR70, DR80 (based on official `5.1.0` → custom build `2272`)
 
 *(Live-tested on **R30**; all six models share the exact same official `5.1.0` system.)*
 
-- **Independent toggles for all 7 music receivers** — enable, disable, and configure each receiver individually right in the Web UI:
+- **Added independent on/off toggles for all 7 music receivers:**
+  - Turn any receiver on or off individually and configure it in the Web UI
   - Keeps all stock receivers (**CelCast**, **Roon Bridge**, **HQPlayer NAA**, **CelMusper Transport**)
-  - Adds **OAAT (Tune Bridge)** for bit-perfect high-res PCM (up to 768 kHz) and Native DSD streaming over your network (works with Tune Server and Roon on S26)
-  - Adds **Squeezelite** for Lyrion Music Server (LMS) and Daphile
-  - Adds **Scream** for streaming audio directly from a Windows PC
+  - Added **OAAT (Tune Bridge)** — high-res PCM (up to 768 kHz) and Native DSD receiver for Tune Server and Roon on S26
+  - Added **Squeezelite** — receiver for Lyrion Music Server (LMS) and Daphile
+  - Added **Scream** — network audio receiver for Windows PCs
 
-- **CelMusper Transport works like a normal app** — turning it on no longer stops your other music receivers or takes over the entire Web UI
+- **Improved CelMusper Transport behavior:**
+  - Works like a normal independent toggle
+  - No longer stops other active receivers or takes over the entire Web UI
 
-- **Dedicated audio optimization** — separates network traffic and audio output onto separate processor cores for smoother, lower-jitter playback on OAAT and CelMusper Transport
+- **Added dedicated audio playback optimization:**
+  - Separates network traffic and audio output onto separate processor cores for smoother, lower-jitter playback on OAAT and CelMusper Transport
 
-- **Improved Roon Bridge stability, Raw PCM mode & privacy** — fixes Roon Bridge startup failures and long-session memory crashes, with simple controls in the Web UI:
-  - Choose between **Memory Fix** (recommended), **Memory Fix + Uncompressed Raw PCM** (turns off stream compression from Roon), or **Stock**
-  - Opt-in feature to stop Roon Bridge from sending telemetry, including remote push commands and background usage data
-  - Settings automatically persist even after Roon Bridge updates itself
+- **Improved Roon Bridge stability, audio modes, and privacy:**
+  - Fixed Roon Bridge startup failures and long-session memory crashes
+  - Added mode selector: **Memory Fix**, **Memory Fix + Uncompressed Raw PCM**, or **Stock**
+  - Added feature to stop sending Roon Bridge telemetry (remote push commands and background usage data)
+  - Settings survive Roon Bridge self-updates automatically
 
-- **Bit-perfect Fixed Volume for CelCast** — defaults to **Fixed** volume for bit-perfect PCM and Native DSD playback, with a toggle in CelCast settings to switch to **Software** volume whenever needed
+- **Added CelCast Fixed Volume mode:**
+  - Defaults to bit-perfect **Fixed** volume for PCM and Native DSD
+  - Switchable to **Software** volume anytime in CelCast settings
 
-- **Network & audio distortion fixes:**
-  - Fixes a stock network packet-size (MTU) bug that could cause audio distortion with certain network players (such as Tune Server), while adding a safe Wired Ethernet MTU setting in Network settings
-  - Fixed Static / Automatic (DHCP) network switching so changing DNS or returning to automatic settings takes effect immediately without rebooting, and stopped receivers stay off
-  - Fixed update timeouts on slower network connections
+- **Added network and audio distortion fixes:**
+  - Fixed a stock network packet-size (MTU) bug that caused audio distortion with certain network players (such as Tune Server)
+  - Added safe Wired Ethernet packet size (MTU) setting in Network settings
+  - Fixed Static / Automatic (DHCP) DNS switching so changes apply immediately without rebooting, and stopped receivers stay off
+  - Fixed firmware upgrade timeouts on slower connections
 
-- **Easy 1-click return to official firmware** — roll back to official `5.1.0` anytime using the standard **Check for Update** button in the Web UI
+- **Added 1-click return to official firmware** — restore official `5.1.0` anytime via **Check for Update**
 
 > **Looking for deep technical details?** Full engineering changelogs, protocol comparisons, and standalone Linux host drivers are available in [s26/README.md](s26/README.md), [dac/README.md](dac/README.md), [Protocol Comparison (RAAT vs. OAAT vs. CMSP v2)](docs/protocol-comparison.md), [CMSP v2 Specification](cmsp/README.md), [`cmsp-alsa-driver`](cmsp-alsa-driver/README.md), and [`oaat-alsa-driver`](https://github.com/itsnein/oaat-alsa-driver).
 
