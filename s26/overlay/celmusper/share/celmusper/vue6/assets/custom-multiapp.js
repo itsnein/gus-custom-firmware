@@ -1,4 +1,4 @@
-/* Custom Independent Music Services UI overlay for CelMusperOS 6.0.0-custom */
+/* Custom Independent Music Services UI overlay for CelMusperOS 6.0.x-custom */
 (function () {
   "use strict";
 

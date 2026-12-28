@@ -39,7 +39,7 @@ During the build (`./build.sh` / `./build_binaries.sh`), the following independe
 
 ## 4. OAAT Virtual ALSA Host Driver (S26 target)
 - **Upstream Repository:** https://github.com/itsnein/oaat-alsa-driver
-- **Pinned Commit:** `ea4e3d9d5311411743d0b88a82f44e703d0635de` (`v0.1.1`)
+- **Pinned Commit:** `28d129452aa77378bfab342a31aaebd57b435194` (`v0.1.2`)
 - **Build Target:** `libasound_module_pcm_oaat.so` (`x86_64` Linux)
 - **License:** **Apache License, Version 2.0**
 - **License Text:** https://github.com/itsnein/oaat-alsa-driver/blob/main/LICENSE
@@ -49,7 +49,6 @@ During the build (`./build.sh` / `./build_binaries.sh`), the following independe
 ## 5. In-Repository Open-Source Components (Apache-2.0)
 Compiled directly from source inside this repository during `./build.sh`:
 - **CMSP v2 Virtual ALSA Host Driver (`cmsp-alsa-driver/` → `libasound_module_pcm_cmsp.so`, S26):** Pure-Rust virtual ALSA host driver for Roon (`RAATServer`) and ALSA clients targeting remote CMSP v2 (`celmusper-transport`) endpoints.
-- **CelMusper 6.0.0 Native DSD Direct Shim (`s26/src/fix_stream0_dsd.c` → `libfix_stream0_dsd.so`, S26):** Minimal C `LD_PRELOAD` shim stripping `"SPECIAL "` after `"Format: "` on read-only `/proc/asound/card<N>/stream0` opens so CelMusper Player Native DSD Direct works on USB / I2S DACs.
 - **RAATServer Low-RAM Lua C-Buffer GC Shim (`dac/src/raat_memfix.c` → `libraat_memfix.so`, ARMv7 DACs):** Minimal C `LD_PRELOAD` shim feeding `libraatmanager.so`'s untracked `lua_alloc()` packet-buffer bytes into incremental `lua_gc(L, LUA_GCSTEP, kb)` at `lua_newuserdata` GC-safe points so Roon Bridge 2.x never exhausts 256 MB RAM during streaming.
 
 ---

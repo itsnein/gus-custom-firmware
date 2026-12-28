@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-verify_s26.py — Transparent Audit & HTML Diff Report Generator for S26 6.0.0
+verify_s26.py — Transparent Audit & HTML Diff Report Generator for S26 6.0.1
 
-Compares a custom S26 6.0.0 OTA package against official stock 6.0.0 (build 2273).
+Compares a custom S26 6.0.1 OTA package against official stock 6.0.1 (build 2279).
 """
 
 import argparse
@@ -34,10 +34,6 @@ KNOWN_OSS_BINARIES = {
     "./usr/lib/alsa-lib/libasound_module_pcm_cmsp.so": (
         "CMSP v2 Virtual ALSA Host Driver for Roon & ALSA (open-source, Apache-2.0, x86_64)",
         "https://github.com/itsnein/gus-custom-firmware (cmsp-alsa-driver/, compiled from source)",
-    ),
-    "./celmusper/lib/libfix_stream0_dsd.so": (
-        "CelMusper 6.0.0 Native DSD Direct stream0 LD_PRELOAD shim (open-source, Apache-2.0, x86_64)",
-        "https://github.com/itsnein/gus-custom-firmware (s26/src/fix_stream0_dsd.c, compiled from source)",
     ),
     "./celmusper/lib/tune/libstdc++.so.6": (
         "GNU GCC 14 libstdc++ runtime (open-source, GPL-3.0-or-later WITH GCC-exception-3.1, x86_64; private runtime for Tune Server Diretta Edition)",
@@ -196,8 +192,8 @@ def format_diff_lines(old_bytes: bytes, new_bytes: bytes, name: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify custom S26 6.0.0 OTA against official stock 2273")
-    parser.add_argument("--stock-dir", default=str(ROOT_DIR / "cache" / "stock_s26_2273"))
+    parser = argparse.ArgumentParser(description="Verify custom S26 6.0.1 OTA against official stock 2279")
+    parser.add_argument("--stock-dir", default=str(ROOT_DIR / "cache" / "stock_s26_2279"))
     parser.add_argument("--custom-dir", default="./firmware/S26")
     parser.add_argument("--html-out", default="./diff_report.html")
     args = parser.parse_args()
@@ -254,7 +250,7 @@ def main() -> int:
 
         page = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>S26 6.0.0 Custom Firmware — Audit &amp; Diff Report vs Stock 2273</title>
+<title>S26 6.0.1 Custom Firmware — Audit &amp; Diff Report vs Stock 2279</title>
 <style>
   body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f1117; color: #e5e7eb; margin: 0; padding: 28px; line-height: 1.5; }}
   .wrap {{ max-width: 1120px; margin: 0 auto; }}
@@ -284,9 +280,9 @@ def main() -> int:
   .diff-line.ctx {{ color: #cbd5e1; }}
   pre.code-box {{ white-space: pre; color: #e2e8f0; max-height: 460px; overflow: auto; }}
 </style></head><body><div class="wrap">
-  <h1>S26 6.0.0 Custom Firmware — Audit &amp; Diff Report</h1>
+  <h1>S26 6.0.1 Custom Firmware — Audit &amp; Diff Report</h1>
   <div class="subtitle">
-    Full byte-for-byte comparison against official stock <code>6.0.0 (build 2273)</code>.
+    Full byte-for-byte comparison against official stock <code>6.0.1 (build 2279)</code>.
     Zero stock compiled binaries, zero credentials (<code>/etc/shadow</code>), and zero kernel files were modified.
     All {added_bin_count} added binaries are open-source audio endpoints built from pinned Git commits.
   </div>

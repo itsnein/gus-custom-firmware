@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Build open-source endpoint binaries from pinned upstream Git sources using Docker Buildx.
 # Output directories:
-#   build/bins/s26/{scream,tune-bridge,libasound_module_pcm_oaat.so,libasound_module_pcm_cmsp.so,libfix_stream0_dsd.so} (x86_64 Linux)
+#   build/bins/s26/{scream,tune-bridge,libasound_module_pcm_oaat.so,libasound_module_pcm_cmsp.so} (x86_64 Linux)
 #   build/bins/dac/{scream,squeezelite,tune-bridge,libraat_memfix.so}                                                  (armv7hf Linux)
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -24,7 +24,6 @@ build_s26() {
         "${out_dir}/tune-bridge" \
         "${out_dir}/libasound_module_pcm_oaat.so" \
         "${out_dir}/libasound_module_pcm_cmsp.so" \
-        "${out_dir}/libfix_stream0_dsd.so" \
         "${out_dir}/libstdc++.so.6"
     echo "=== S26 binaries ready in ${out_dir} ==="
     ls -lh "${out_dir}"
