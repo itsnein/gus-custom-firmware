@@ -17,7 +17,7 @@ set -euo pipefail
 #   5. Bundle rebuild scripts + source/ into the output folder (and optionally a .zip).
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
-S26_BUILD="2281"
+S26_BUILD="2282"
 DAC_BUILD="2272"
 
 if [ $# -lt 1 ]; then
@@ -93,7 +93,7 @@ package_zip() {
 
 build_s26() {
     local out_dir="${ROOT_DIR}/dist/s26-custom-build${S26_BUILD}"
-    local stock_arg="${STOCK_DIR:-${ROOT_DIR}/cache/stock_s26_2273}"
+    local stock_arg="${STOCK_DIR:-${ROOT_DIR}/cache/stock_s26_2279}"
 
     if [ "${SKIP_BINS}" -eq 0 ]; then
         "${ROOT_DIR}/build_binaries.sh" s26

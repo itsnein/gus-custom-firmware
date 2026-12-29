@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-build_s26_ota.py — Clean-from-Source S26 6.0.0 Custom OTA Firmware Builder
+build_s26_ota.py — Clean-from-Source S26 6.0.1 Custom OTA Firmware Builder
 
-Automatically downloads and SHA-512-verifies the official stock 6.0.0 (build 2273)
+Automatically downloads and SHA-512-verifies the official stock 6.0.1 (build 2279)
 OTA package (unless already cached in --stock-dir), stream-repacks rootfs.tar.xz
 in memory (preserving 100% of original Linux UIDs, GIDs, permissions, symlinks,
 hardlinks, and device nodes), and outputs a ready-to-serve custom OTA package
-with 1-click official rollback (inner build 2272 < stock 2273).
+with 1-click official rollback (inner build 2278 < stock 2279).
 """
 
 import argparse
@@ -21,13 +21,13 @@ import urllib.request
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
-DEFAULT_STOCK_DIR = ROOT_DIR / "cache" / "stock_s26_2273"
+DEFAULT_STOCK_DIR = ROOT_DIR / "cache" / "stock_s26_2279"
 DEFAULT_BINS_DIR = ROOT_DIR / "build" / "bins" / "s26"
 OVERLAY_DIR = ROOT_DIR / "s26" / "overlay"
 
 OFFICIAL_BASE = "http://www.celaudio.com/firmware/S26"
 PINNED_STOCK_SHA512 = {
-    "rootfs.tar.gz": "60db4b3edcf92451fcf9b31d0b820f44c96b0a9282e1ef1191b8244b5341982d488a7398981499d8a428bd94820bf6f98ff3408bac4c3322fe884aa331b09bb6",
+    "rootfs.tar.gz": "bb1279727d19b065c155d4bd641d56c5756e052fb22efdcb4c4395405af4564513011df649b35f0fc86e2cc857f3097feffcb939357b58e80842d8c5e07b245d",
     "install.tar.gz": "dcbe64fbee2b54a843d01a7a2cd8a26897d83c80e0dc0ce69c677e284edbadc80729e5f3667118a2f82848b764ca9bb282326a4fe8a4d6f90d294e4c7c9063e1",
 }
 
@@ -67,10 +67,10 @@ def ensure_stock_files(stock_dir: Path) -> tuple[Path, Path]:
                 f"SHA-512 mismatch for stock {fname}!\n"
                 f"  expected: {expected_sha}\n"
                 f"  actual:   {actual_sha}\n"
-                "Official firmware may have been updated upstream; supply cached stock 2273 via --stock-dir."
+                "Official firmware may have been updated upstream; supply cached stock 2279 via --stock-dir."
             )
 
-    print("  Verified official stock 6.0.0 (build 2273) SHA-512 checksums.")
+    print("  Verified official stock 6.0.1 (build 2279) SHA-512 checksums.")
     with tarfile.open(stock_dir / "rootfs.tar.gz", "r:gz") as tg:
         for m in tg:
             if m.name.endswith("rootfs.tar.xz"):
@@ -116,19 +116,19 @@ def make_dirinfo(name: str, mode: int = 0o755) -> tarfile.TarInfo:
 
 def patch_index_html(raw: bytes, asset_ver: str) -> bytes:
     html = raw.decode("utf-8")
-    entry_target = '<script type="module" crossorigin src="/assets/index-Bd-ksP-M.js"></script>'
+    entry_target = '<script type="module" crossorigin src="/assets/index-yv2mK8Pl.js"></script>'
     if entry_target not in html:
-        raise RuntimeError("Could not locate index-Bd-ksP-M.js script tag in vue6/index.html")
+        raise RuntimeError("Could not locate index-yv2mK8Pl.js script tag in vue6/index.html")
     entry_replacement = (
         '    <script type="importmap">\n'
         '      {\n'
         '        "imports": {\n'
-        f'          "/assets/index-Bd-ksP-M.js": "/assets/index-Bd-ksP-M.js?v={asset_ver}",\n'
-        f'          "/assets/AppSettings-IJer6Ze0.js": "/assets/AppSettings-IJer6Ze0.js?v={asset_ver}"\n'
+        f'          "/assets/index-yv2mK8Pl.js": "/assets/index-yv2mK8Pl.js?v={asset_ver}",\n'
+        f'          "/assets/AppSettings-COofsJ7E.js": "/assets/AppSettings-COofsJ7E.js?v={asset_ver}"\n'
         '        }\n'
         '      }\n'
         '    </script>\n'
-        f'    <script type="module" crossorigin src="/assets/index-Bd-ksP-M.js?v={asset_ver}"></script>'
+        f'    <script type="module" crossorigin src="/assets/index-yv2mK8Pl.js?v={asset_ver}"></script>'
     )
     html = html.replace(entry_target, entry_replacement, 1)
     if "custom-multiapp.js" not in html:
@@ -158,9 +158,12 @@ def patch_vue_index_js(raw: bytes, asset_ver: str) -> bytes:
     lock_target = 'a.isLocked&&e.path.startsWith("/player")'
     if lock_target in text:
         text = text.replace(lock_target, "false", 1)
+    app_settings_target = '"./AppSettings-COofsJ7E.js"'
+    if app_settings_target not in text:
+        raise RuntimeError("Could not locate AppSettings-COofsJ7E.js import in vue6 index.js")
     text = text.replace(
-        '"./AppSettings-IJer6Ze0.js"',
-        f'"./AppSettings-IJer6Ze0.js?v={asset_ver}"',
+        app_settings_target,
+        f'"./AppSettings-COofsJ7E.js?v={asset_ver}"',
         1,
     )
     return text.encode("utf-8")
@@ -215,8 +218,45 @@ def patch_celmusperos_conf_default(raw: bytes) -> bytes:
 
 
 def patch_musicapps_all_start(raw: bytes) -> bytes:
-    """Auto-start Tune Server, Scream, and OAAT on boot if enabled in celmusperos.conf."""
+    """Reconcile any stock single-owner service restored by celmusper 6.0.1 endpoint_restore
+    against celmusperos.conf, and auto-start Tune Server, Scream, and OAAT on boot if enabled."""
     text = raw.decode("utf-8")
+
+    pre_anchor = "# ========== Roon Bridge =========="
+    if pre_anchor not in text:
+        raise RuntimeError("Could not locate Roon Bridge anchor in musicapps_all_start.sh")
+    reconcile = (
+        "# ========== Reconcile 6.0.1 boot endpoint_restore against celmusperos.conf ==========\n"
+        'if [ "$(get_celmusperos_value "celcast")" = "0" ] && cel_is_active celcast; then\n'
+        "    cel_stop celcast\n"
+        '    echo "  - CelCast stopped (disabled in celmusperos.conf)" >&2\n'
+        "fi\n"
+        '_rs_cfg=$(get_celmusperos_value "roon_server")\n'
+        '_rs_pos=$(get_celmusperos_value "roon_server_position")\n'
+        'if [ "$_rs_cfg" = "0" ]; then\n'
+        "    cel_is_active roonserver && cel_stop roonserver\n"
+        "    cel_is_active roonserverram && cel_stop roonserverram\n"
+        'elif [ "$_rs_cfg" = "1" ]; then\n'
+        '    if [ "$_rs_pos" = "1" ]; then\n'
+        "        cel_is_active roonserver && cel_stop roonserver\n"
+        "    else\n"
+        "        cel_is_active roonserverram && cel_stop roonserverram\n"
+        "    fi\n"
+        "fi\n"
+        "unset _rs_cfg _rs_pos\n"
+        'if [ "$(get_celmusperos_value "roon_bridge")" = "0" ] && cel_is_active roonbridge; then\n'
+        "    cel_stop roonbridge\n"
+        "fi\n"
+        'if [ "$(get_celmusperos_value "upnp_server")" = "0" ] && cel_is_active minidlna; then\n'
+        "    cel_stop minidlna\n"
+        "fi\n"
+        'if [ "$(get_celmusperos_value "hqplayer_naa")" = "0" ] && cel_is_active networkaudio; then\n'
+        "    cel_stop networkaudio\n"
+        "fi\n\n"
+        + pre_anchor
+    )
+    text = text.replace(pre_anchor, reconcile, 1)
+
     anchor = 'echo "Music applications restoration completed" >&2'
     if anchor not in text:
         raise RuntimeError("Could not locate completion anchor in musicapps_all_start.sh")
@@ -259,15 +299,9 @@ def patch_celmusper_stop(raw: bytes) -> bytes:
     return text.replace(anchor, inject, 1).encode("utf-8")
 
 
-def patch_s26_model_json(raw: bytes) -> bytes:
-    """Enable native Qobuz Connect card in CelCast settings for S26."""
-    text = raw.decode("utf-8")
-    return text.replace('"celcast_no_qobuz"', '"celcast"', 1).encode("utf-8")
-
-
 def patch_staticnetwork_switch(raw: bytes) -> bytes:
-    """Fix two stock Static/DHCP switch bugs:
-    1. Only restart minidlna/celcast on IP change if they were actually running.
+    """Fix remaining stock Static/DHCP switch bugs (stock 6.0.1 fixed celcast, not minidlna or DNS):
+    1. Only restart minidlna on IP change if it was actually running.
     2. Tag static nameserver with '# <iface>' and clear /etc/resolv.conf when switching
        back to DHCP so stale static DNS entries never stay pinned at line 1 until reboot."""
     text = raw.decode("utf-8")
@@ -287,23 +321,21 @@ def patch_staticnetwork_switch(raw: bytes) -> bytes:
     old_block_1 = (
         "            cel_stop minidlna >/dev/null 2>&1\n"
         "            sleep 1\n"
-        "            cel_start minidlna >/dev/null 2>&1\n"
-        "            cel_restart celcast >/dev/null 2>&1"
+        "            cel_start minidlna >/dev/null 2>&1"
     )
     new_block_1 = (
-        "            if cel_is_active minidlna; then cel_stop minidlna >/dev/null 2>&1; sleep 1; cel_start minidlna >/dev/null 2>&1; fi\n"
-        "            if cel_is_active celcast; then cel_restart celcast >/dev/null 2>&1; fi"
+        "            if cel_is_active minidlna; then cel_stop minidlna >/dev/null 2>&1; sleep 1; cel_start minidlna >/dev/null 2>&1; fi"
     )
     old_block_2 = (
         "                cel_stop minidlna >/dev/null 2>&1\n"
         "                sleep 1\n"
-        "                cel_start minidlna >/dev/null 2>&1\n"
-        "                cel_restart celcast >/dev/null 2>&1"
+        "                cel_start minidlna >/dev/null 2>&1"
     )
     new_block_2 = (
-        "                if cel_is_active minidlna; then cel_stop minidlna >/dev/null 2>&1; sleep 1; cel_start minidlna >/dev/null 2>&1; fi\n"
-        "                if cel_is_active celcast; then cel_restart celcast >/dev/null 2>&1; fi"
+        "                if cel_is_active minidlna; then cel_stop minidlna >/dev/null 2>&1; sleep 1; cel_start minidlna >/dev/null 2>&1; fi"
     )
+    if old_block_1 not in text or old_block_2 not in text:
+        raise RuntimeError("Could not locate minidlna restart blocks in S26 staticnetwork_switch.sh")
     return text.replace(old_block_1, new_block_1, 1).replace(old_block_2, new_block_2, 1).encode("utf-8")
 
 
@@ -355,100 +387,71 @@ def patch_staticnetwork_set(raw: bytes) -> bytes:
 
 
 def patch_celmusper_start(raw: bytes) -> bytes:
-    """Restore musicapps_all_start.sh on boot so persisted toggles survive reboot."""
+    """Wait briefly for celmusper 6.0.1 boot endpoint_restore to settle, then run
+    musicapps_all_start.sh so all independent persisted toggles survive reboot cleanly."""
     text = raw.decode("utf-8")
-    return text.replace(
-        "# /celmusper/sbin/utils/musicapps_all_start.sh",
-        "/celmusper/sbin/utils/musicapps_all_start.sh",
-        1,
-    ).encode("utf-8")
-
-
-def patch_celmusper_init(raw: bytes) -> bytes:
-    """Preload libfix_stream0_dsd.so into celmusper so Native DSD Direct works on USB/I2S DACs."""
-    text = raw.decode("utf-8")
-    anchor = '        start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- $DAEMON_ARGS'
-    if anchor not in text:
-        raise RuntimeError("Could not locate start-stop-daemon line in /etc/init.d/celmusper")
-    inject = (
-        '        [ -f /celmusper/lib/libfix_stream0_dsd.so ] && '
-        'export LD_PRELOAD="/celmusper/lib/libfix_stream0_dsd.so${LD_PRELOAD:+:$LD_PRELOAD}"\n'
-        + anchor
+    target = "# /celmusper/sbin/utils/musicapps_all_start.sh"
+    if target not in text:
+        raise RuntimeError("Could not locate commented musicapps_all_start.sh in celmusper_start.sh")
+    replacement = (
+        "# Wait briefly for celmusper 6.0.1 daemon + boot endpoint_restore to settle\n"
+        "# before reconciling all independent services from celmusperos.conf.\n"
+        "_er_i=0\n"
+        "_er_settled=0\n"
+        'while [ "$_er_i" -lt 30 ]; do\n'
+        '    _ao=$(curl -sf --max-time 1 "http://127.0.0.1/api/system/alsa-owner" 2>/dev/null || true)\n'
+        '    if printf \'%s\' "$_ao" | grep -Eq \'"switching"[[:space:]]*:[[:space:]]*false\'; then\n'
+        '        _er_settled=$((_er_settled + 1))\n'
+        '        [ "$_er_settled" -ge 2 ] && break\n'
+        "    else\n"
+        "        _er_settled=0\n"
+        "    fi\n"
+        "    sleep 0.5\n"
+        "    _er_i=$((_er_i + 1))\n"
+        "done\n"
+        "unset _er_i _er_settled _ao\n"
+        "/celmusper/sbin/utils/musicapps_all_start.sh"
     )
-    return text.replace(anchor, inject, 1).encode("utf-8")
+    return text.replace(target, replacement, 1).encode("utf-8")
 
 
 def patch_s26_cmt_script(raw: bytes) -> bytes:
-    """Apply RT audio endpoint tuning (MMAP, mlockall, Core 0 network vs play_cpu_core audio + IRQ split)
-    to S26's CelMusper Transport (CMSP receiver) init/start scripts while preserving x86_64 --no_wait."""
+    """Apply RT audio endpoint IRQ & thread isolation (Core 0 network vs play_cpu_core audio)
+    to S26 6.0.1 CMT scripts (which use stock --celmusperos + cmt.conf for mmap/mlockall/cpu_core).
+    Do NOT wrap launch in taskset 0x1: celmusper-transport v1.3.15 validates sched_getaffinity
+    against play_cpu_core at startup; rt_audio_tune.sh cmt isolates threads cleanly post-launch."""
     text = raw.decode("utf-8")
 
-    # 1. Default MMAP & MLOCK to true when unset in celcast.conf, and default CPU_CORE to highest core
-    #    only if model.conf play_cpu_core is absent.
-    args_anchor = '    [ -n "$MMAP" ]     && ARGS+=(--mmap "$MMAP")'
-    args_anchor_top = '[ -n "$MMAP" ]     && ARGS+=(--mmap "$MMAP")'
-    if args_anchor in text:
-        inject = (
-            '    [ -z "$MMAP" ]  && MMAP="true"\n'
-            '    [ -z "$MLOCK" ] && MLOCK="true"\n'
-            '    if [ -z "$CPU_CORE" ] && [ "$(nproc 2>/dev/null || echo 1)" -ge 2 ]; then\n'
-            '        CPU_CORE=$(( $(nproc 2>/dev/null || echo 2) - 1 ))\n'
-            '    fi\n'
-            + args_anchor
-        )
-        text = text.replace(args_anchor, inject, 1)
-    elif args_anchor_top in text:
-        inject = (
-            '[ -z "$MMAP" ]  && MMAP="true"\n'
-            '[ -z "$MLOCK" ] && MLOCK="true"\n'
-            'if [ -z "$CPU_CORE" ] && [ "$(nproc 2>/dev/null || echo 1)" -ge 2 ]; then\n'
-            '    CPU_CORE=$(( $(nproc 2>/dev/null || echo 2) - 1 ))\n'
-            'fi\n'
-            + args_anchor_top
-        )
-        text = text.replace(args_anchor_top, inject, 1)
-    else:
-        raise RuntimeError("Could not locate MMAP args block in S26 CMT script")
-
-    # 2. Isolate NIC IRQs on Core 0 and USB/I2S audio IRQs on play_cpu_core, launch parent/network
-    #    threads pinned to Core 0 (taskset 0x1) while --cpu_core places ALSA MMAP on play_cpu_core.
-    launch_init = '    "$TRANSPORT_BIN" "${ARGS[@]}" > "$LOGFILE" 2>&1 < /dev/null'
+    launch_init = '    "$TRANSPORT_BIN" "${ARGS[@]}" > "$LOGFILE" 2>&1 < /dev/null\n    return $?'
     launch_start = '"$TRANSPORT_BIN" "${ARGS[@]}" > /var/log/celmusper-transport.log 2>&1 < /dev/null'
     if launch_init in text:
         repl = (
             '    [ -x /celmusper/sbin/utils/rt_audio_tune.sh ] && /celmusper/sbin/utils/rt_audio_tune.sh irqs >/dev/null 2>&1 || true\n'
-            '    if command -v taskset >/dev/null 2>&1 && [ "$(nproc 2>/dev/null || echo 1)" -ge 2 ]; then\n'
-            '        taskset 0x1 "$TRANSPORT_BIN" "${ARGS[@]}" > "$LOGFILE" 2>&1 < /dev/null\n'
-            '    else\n'
-            '        "$TRANSPORT_BIN" "${ARGS[@]}" > "$LOGFILE" 2>&1 < /dev/null\n'
-            '    fi\n'
+            '    "$TRANSPORT_BIN" "${ARGS[@]}" > "$LOGFILE" 2>&1 < /dev/null\n'
             '    _cmt_rc=$?\n'
             '    if [ "$_cmt_rc" -eq 0 ] && [ -x /celmusper/sbin/utils/rt_audio_tune.sh ]; then\n'
-            '        sleep 0.1\n'
+            '        for _cmt_i in 1 2 3 4 5; do [ -f "$PIDFILE" ] && break; sleep 0.04; done\n'
             '        _cmt_pid=$(cat "$PIDFILE" 2>/dev/null || true)\n'
             '        [ -n "$_cmt_pid" ] && /celmusper/sbin/utils/rt_audio_tune.sh cmt "$_cmt_pid" >/dev/null 2>&1 || true\n'
             '    fi\n'
             '    return $_cmt_rc'
         )
-        text = text.replace(launch_init + "\n    return $?", repl, 1)
+        text = text.replace(launch_init, repl, 1)
     elif launch_start in text:
         repl = (
             '[ -x /celmusper/sbin/utils/rt_audio_tune.sh ] && /celmusper/sbin/utils/rt_audio_tune.sh irqs >/dev/null 2>&1 || true\n'
-            'if command -v taskset >/dev/null 2>&1 && [ "$(nproc 2>/dev/null || echo 1)" -ge 2 ]; then\n'
-            '    taskset 0x1 "$TRANSPORT_BIN" "${ARGS[@]}" > /var/log/celmusper-transport.log 2>&1 < /dev/null\n'
-            'else\n'
-            '    "$TRANSPORT_BIN" "${ARGS[@]}" > /var/log/celmusper-transport.log 2>&1 < /dev/null\n'
-            'fi'
+            + launch_start
         )
         text = text.replace(launch_start, repl, 1)
         pid_anchor = '[ -f "$PIDFILE" ] && TRANSPORT_PID=$(cat "$PIDFILE" 2>/dev/null)'
-        if pid_anchor in text:
-            text = text.replace(
-                pid_anchor,
-                pid_anchor
-                + '\n[ -x /celmusper/sbin/utils/rt_audio_tune.sh ] && [ -f "$PIDFILE" ] && /celmusper/sbin/utils/rt_audio_tune.sh cmt "$TRANSPORT_PID" >/dev/null 2>&1 || true',
-                1,
-            )
+        if pid_anchor not in text:
+            raise RuntimeError("Could not locate TRANSPORT_PID anchor in S26 transport/start.sh")
+        text = text.replace(
+            pid_anchor,
+            pid_anchor
+            + '\n[ -x /celmusper/sbin/utils/rt_audio_tune.sh ] && [ -f "$PIDFILE" ] && /celmusper/sbin/utils/rt_audio_tune.sh cmt "$TRANSPORT_PID" >/dev/null 2>&1 || true',
+            1,
+        )
     else:
         raise RuntimeError("Could not locate celmusper-transport launch line in S26 CMT script")
 
@@ -615,6 +618,7 @@ def stream_repack_rootfs(
         in_stream, out_stream, in_mode, out_mode = stock_rootfs_xz, out_rootfs_xz, "r:xz", "w:xz"
 
     seen = set()
+    matched = set()
     replaced_count = 0
 
     def open_in():
@@ -631,17 +635,24 @@ def stream_repack_rootfs(
             if norm in replacements:
                 data, mode = replacements[norm]
                 tout.addfile(make_tarinfo(member.name, data, mode), io.BytesIO(data))
+                matched.add(norm)
                 replaced_count += 1
             elif norm in transform_funcs and member.isfile():
                 raw = tin.extractfile(member).read()
                 new_data = transform_funcs[norm](raw)
                 tout.addfile(make_tarinfo(member.name, new_data, member.mode), io.BytesIO(new_data))
+                matched.add(norm)
                 replaced_count += 1
             else:
                 if member.isfile():
                     tout.addfile(member, tin.extractfile(member))
                 else:
                     tout.addfile(member)
+
+        expected = set(replacements) | set(transform_funcs)
+        unmatched = sorted(expected - matched)
+        if unmatched:
+            raise RuntimeError(f"Stock rootfs did not contain expected patch target(s): {unmatched}")
 
         for path_name, data, mode in additions:
             # Ensure parent directories exist in the tar archive for new nested paths
@@ -666,12 +677,12 @@ def stream_repack_rootfs(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build custom S26 6.0.0 OTA firmware from source")
-    parser.add_argument("--build", default="2281", help="OTA server build number (default: 2281)")
+    parser = argparse.ArgumentParser(description="Build custom S26 6.0.1 OTA firmware from source")
+    parser.add_argument("--build", default="2282", help="OTA server build number (default: 2282)")
     parser.add_argument(
         "--rootfs-build",
-        default="2272",
-        help="Inner rootfs build number (default: 2272, < stock 2273 for 1-click official rollback)",
+        default="2278",
+        help="Inner rootfs build number (default: 2278, < stock 2279 for 1-click official rollback)",
     )
     parser.add_argument("--version", default="", help="Display version string")
     parser.add_argument("--stock-dir", default=str(DEFAULT_STOCK_DIR), help="Stock OTA cache directory")
@@ -679,14 +690,13 @@ def main() -> int:
     parser.add_argument("--output", default="", help="Output directory (default: dist/s26-custom-build<build>)")
     args = parser.parse_args()
 
-    version_str = args.version or f"CelMusperOS@S 6.0.0-custom-public (build {args.build})"
+    version_str = args.version or f"CelMusperOS@S 6.0.1-custom-public (build {args.build})"
     bins_dir = Path(args.bins_dir)
     for req_bin in (
         "scream",
         "tune-bridge",
         "libasound_module_pcm_oaat.so",
         "libasound_module_pcm_cmsp.so",
-        "libfix_stream0_dsd.so",
         "libstdc++.so.6",
     ):
         if not (bins_dir / req_bin).is_file():
@@ -699,7 +709,7 @@ def main() -> int:
     s26_dir = out_root / "firmware" / "S26"
     s26_dir.mkdir(parents=True, exist_ok=True)
 
-    print("=== Building S26 Custom OTA (6.0.0) ===")
+    print("=== Building S26 Custom OTA (6.0.1) ===")
     print(f"  OTA Build:    {args.build}")
     print(f"  Rootfs Build: {args.rootfs_build}")
     print(f"  Version:      {version_str}")
@@ -721,16 +731,14 @@ def main() -> int:
     }
     transforms = {
         "./celmusper/share/celmusper/vue6/index.html": lambda raw: patch_index_html(raw, asset_ver),
-        "./celmusper/share/celmusper/vue6/assets/index-Bd-ksP-M.js": lambda raw: patch_vue_index_js(raw, asset_ver),
-        "./celmusper/share/celmusper/vue6/assets/AppSettings-IJer6Ze0.js": patch_vue_appsettings_js,
+        "./celmusper/share/celmusper/vue6/assets/index-yv2mK8Pl.js": lambda raw: patch_vue_index_js(raw, asset_ver),
+        "./celmusper/share/celmusper/vue6/assets/AppSettings-COofsJ7E.js": patch_vue_appsettings_js,
         "./celmusper/etc.default/celmusperos.conf": patch_celmusperos_conf_default,
-        "./celmusper/etc.default/models_json/s26_gen1_default.json": patch_s26_model_json,
         "./celmusper/sbin/utils/musicapps_all_start.sh": patch_musicapps_all_start,
         "./celmusper/sbin/home/staticnetwork_switch.sh": patch_staticnetwork_switch,
         "./celmusper/sbin/system/staticnetwork_set.sh": patch_staticnetwork_set,
         "./celmusper/sbin/startup/celmusper_start.sh": patch_celmusper_start,
         "./celmusper/sbin/startup/celmusper_stop.sh": patch_celmusper_stop,
-        "./etc/init.d/celmusper": patch_celmusper_init,
         "./etc/init.d/cmt": patch_s26_cmt_script,
         "./celmusper/etc.default/init.d/cmt": patch_s26_cmt_script,
         "./celmusper/sbin/transport/start.sh": patch_s26_cmt_script,
@@ -744,7 +752,6 @@ def main() -> int:
     additions = [
         ("./celmusper/bin/scream", (bins_dir / "scream").read_bytes(), 0o755),
         ("./celmusper/bin/tune-bridge", (bins_dir / "tune-bridge").read_bytes(), 0o755),
-        ("./celmusper/lib/libfix_stream0_dsd.so", (bins_dir / "libfix_stream0_dsd.so").read_bytes(), 0o755),
         ("./celmusper/lib/tune/libstdc++.so.6", (bins_dir / "libstdc++.so.6").read_bytes(), 0o755),
         ("./usr/lib/alsa-lib/libasound_module_pcm_oaat.so", (bins_dir / "libasound_module_pcm_oaat.so").read_bytes(), 0o755),
         ("./usr/lib/alsa-lib/libasound_module_pcm_cmsp.so", (bins_dir / "libasound_module_pcm_cmsp.so").read_bytes(), 0o755),
@@ -787,26 +794,26 @@ def main() -> int:
 
     (s26_dir / "build").write_text(f"{args.build}\n", encoding="utf-8")
     (s26_dir / "version").write_text(f"{version_str}\n", encoding="utf-8")
+    (s26_dir / "ota_version").write_text(f"{version_str}\n", encoding="utf-8")
     (s26_dir / "kernel_version").write_text("3\n", encoding="utf-8")
     (s26_dir / "musicapps_version").write_text("3\n", encoding="utf-8")
 
     features = [
+        "• Rebased onto official CelMusperOS@S 6.0.1 (build 2279): includes native DSD USB stream0 fix, production Qobuz Connect, CelCast Fixed/Software volume mode, USB DAC hot-plug/disconnect fixes, non-repeating shuffle, folder-aware album splitting & genre filtering, and NAS auto-reconnect",
         "• Added native Tune Server support (NO Docker): on-device SHA-256 verified Install/Update (Standard & Diretta editions + offline tarball install), live Disk <-> RAM (/tmp) switching, configurable TuneData & TuneBackups, online SQLite Backup/Restore, DB Reset, Rescan & Web UI (:8888)",
         "• Added opt-in Roon Telemetry & Remote-Push Privacy toggle (-nopush=1, disable Sentry, DeviceMap & 60s event analytics) for both Roon Server and Roon Bridge",
-        "• Fixed CelMusper Player Native DSD Direct playback on USB / I2S DACs",
         "• Built-in Roon Server virtual ALSA host drivers for remote OAAT (with Web UI FEC overhead 0%/6.25%/12.5%/25% & Max PCM 24/32-bit controls) and CMSP v2 endpoints + Web UI toggle for Uncompressed Raw PCM RAAT streaming",
         "• Added real-time core-affinity & IRQ isolation (Core 0 NIC vs dedicated audio core) for S26 OAAT & CelMusper Transport endpoints",
         "• Separate independent toggles for all 10 services (including Tune Server, Scream, and OAAT with bit-perfect hw:0,0 default)",
         "• Bundled open-source Scream (ALSA) and OAAT (Tune Bridge v0.2.9) with inline Web UI configuration",
-        "• Enabled Qobuz Connect in CelCast Settings",
         "• Live no-reboot Roon Server Disk <-> RAM switching",
         "• Direct access to service settings pages regardless of active app",
-        "• Enabled services automatically persist and restart after reboot (with graceful shutdown WAL flush)",
+        "• Enabled services automatically persist and restart cleanly after reboot (synchronized with 6.0.1 boot endpoint_restore + graceful shutdown WAL flush)",
         "• Added Wired Ethernet MTU configuration under Network settings",
         "• Default Roon Bridge to Disk mode so updates survive reboots",
-        "• Fixed Static/DHCP DNS bug (clears stale static /etc/resolv.conf on switch to DHCP and applies edited DNS live when Static mode is already active)",
-        "• Fixed OTA installer 30s CGI timeout on slow links / Windows Docker NAT and Static/DHCP switch starting stopped services",
-        "• Easy rollback: check for updates from www.celaudio.com to restore official 6.0.0",
+        "• Fixed Static/DHCP DNS bug (clears stale static /etc/resolv.conf on switch to DHCP, applies edited DNS live when Static mode is active, and leaves stopped UPnP Server off)",
+        "• Fixed OTA installer 30s CGI timeout on slow links / Windows Docker NAT",
+        "• Easy rollback: check for updates from www.celaudio.com to restore official 6.0.1 (build 2279)",
     ]
     note = f"{version_str}\n\n" + "\n".join(features) + "\n"
     for fname in ("releasenote", "releasenote_en", "releasenote_cn"):

@@ -5,8 +5,8 @@ ota_server.py — Baseline-Guarded Local OTA HTTP Server for gus-custom-firmware
 Serves custom OTA files under /firmware/<MODEL>/... ONLY when the requesting
 device is confirmed to be running an eligible baseline firmware:
   - S26:
-      * Official stock 6.0.0 (build 2273), OR
-      * Existing custom 6.0.0 firmware (-custom / inner build 2272)
+      * Official stock 6.0.0 (build 2273) or 6.0.1 (build 2279), OR
+      * Existing custom 6.0.x firmware (-custom / inner build 2272 or 2278)
   - R30 / X30 / R26II / X26III / DR80 (mapped to firmware/GDAC):
       * Official stock 5.1.0 (build 2267), OR
       * Existing custom 5.1.0 firmware (-custom / inner build 2266)
@@ -45,7 +45,7 @@ from pathlib import Path
 @dataclass(frozen=True)
 class BaselineRule:
     folder: str
-    required_version: str
+    required_versions: tuple[str, ...]
     allowed_stock_builds: frozenset[str]
     allowed_custom_builds: frozenset[str]
     human_requirement: str
@@ -54,49 +54,49 @@ class BaselineRule:
 MODEL_RULES: dict[str, BaselineRule] = {
     "S26": BaselineRule(
         folder="S26",
-        required_version="6.0.0",
-        allowed_stock_builds=frozenset({"2273"}),
-        allowed_custom_builds=frozenset({"2272"}),
-        human_requirement="official 6.0.0 (build 2273) or existing 6.0.0-custom",
+        required_versions=("6.0.0", "6.0.1"),
+        allowed_stock_builds=frozenset({"2273", "2279"}),
+        allowed_custom_builds=frozenset({"2272", "2278"}),
+        human_requirement="official 6.0.0 (build 2273), official 6.0.1 (build 2279), or existing 6.0.x-custom",
     ),
     "R30": BaselineRule(
         folder="GDAC",
-        required_version="5.1.0",
+        required_versions=("5.1.0",),
         allowed_stock_builds=frozenset({"2267"}),
         allowed_custom_builds=frozenset({"2266"}),
         human_requirement="official 5.1.0 (build 2267) or existing 5.1.0-custom",
     ),
     "X30": BaselineRule(
         folder="GDAC",
-        required_version="5.1.0",
+        required_versions=("5.1.0",),
         allowed_stock_builds=frozenset({"2267"}),
         allowed_custom_builds=frozenset({"2266"}),
         human_requirement="official 5.1.0 (build 2267) or existing 5.1.0-custom",
     ),
     "R26II": BaselineRule(
         folder="GDAC",
-        required_version="5.1.0",
+        required_versions=("5.1.0",),
         allowed_stock_builds=frozenset({"2267"}),
         allowed_custom_builds=frozenset({"2266"}),
         human_requirement="official 5.1.0 (build 2267) or existing 5.1.0-custom",
     ),
     "X26III": BaselineRule(
         folder="GDAC",
-        required_version="5.1.0",
+        required_versions=("5.1.0",),
         allowed_stock_builds=frozenset({"2267"}),
         allowed_custom_builds=frozenset({"2266"}),
         human_requirement="official 5.1.0 (build 2267) or existing 5.1.0-custom",
     ),
     "DR80": BaselineRule(
         folder="GDAC",
-        required_version="5.1.0",
+        required_versions=("5.1.0",),
         allowed_stock_builds=frozenset({"2267"}),
         allowed_custom_builds=frozenset({"2266"}),
         human_requirement="official 5.1.0 (build 2267) or existing 5.1.0-custom",
     ),
     "DR70": BaselineRule(
         folder="DR70",
-        required_version="5.1.0",
+        required_versions=("5.1.0",),
         allowed_stock_builds=frozenset({"1000", "2267"}),
         allowed_custom_builds=frozenset({"999", "2266"}),
         human_requirement="official 5.1.0 (build 1000) or existing 5.1.0-custom",
@@ -126,7 +126,7 @@ def evaluate_baseline(model: str, version_str: str, build_str: str | None = None
     builds = re.findall(r"\bbuild\s+(\d+)\b", ver, flags=re.IGNORECASE)
     effective_build = (build_str or "").strip() or (builds[-1] if builds else "")
 
-    if rule.required_version not in ver:
+    if not any(rv in ver for rv in rule.required_versions):
         return (
             False,
             f"{model} reports '{ver}' (build '{effective_build or '?'}'); requires {rule.human_requirement}",

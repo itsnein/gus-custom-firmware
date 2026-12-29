@@ -5,7 +5,6 @@
 #   - tune-bridge                   (Tune-Audio/oaat v0.2.9, Apache-2.0)
 #   - libasound_module_pcm_oaat.so  (itsnein/oaat-alsa-driver, Apache-2.0)
 #   - libasound_module_pcm_cmsp.so  (in-repo cmsp-alsa-driver/, Apache-2.0)
-#   - libfix_stream0_dsd.so         (in-repo s26/src/fix_stream0_dsd.c, Apache-2.0)
 #   - libstdc++.so.6                (GNU GCC 14 runtime from Debian Trixie, GPL-3.0 + GCC-exception-3.1,
 #                                    used privately in /celmusper/lib/tune/ for Tune Server Diretta Edition)
 
@@ -62,13 +61,7 @@ RUN cd /src/cmsp-alsa-driver \
     && strip --strip-unneeded target/release/libasound_module_pcm_cmsp.so \
     && install -Dm755 target/release/libasound_module_pcm_cmsp.so /out/libasound_module_pcm_cmsp.so
 
-# 5. Build CelMusper 6.0.0 Native DSD Direct stream0 shim from in-repo C source
-COPY s26/src/fix_stream0_dsd.c /src/fix_stream0_dsd.c
-RUN gcc -O2 -Wall -Wextra -shared -fPIC -o /out/libfix_stream0_dsd.so /src/fix_stream0_dsd.c -ldl \
-    && strip --strip-unneeded /out/libfix_stream0_dsd.so \
-    && chmod 755 /out/libfix_stream0_dsd.so
-
-# 6. Extract GNU GCC 14 libstdc++.so.6 (CXXABI_1.3.15 / GLIBCXX_3.4.33) for Tune Server Diretta Edition
+# 5. Extract GNU GCC 14 libstdc++.so.6 (CXXABI_1.3.15 / GLIBCXX_3.4.33) for Tune Server Diretta Edition
 #    (stock S26 ships GCC 13 libstdc++.so.6.0.32 up to CXXABI_1.3.14; installed privately in /celmusper/lib/tune/)
 FROM debian:trixie-slim AS cxxruntime
 RUN cp -L /usr/lib/x86_64-linux-gnu/libstdc++.so.6 /out_libstdc++.so.6 \
@@ -79,5 +72,4 @@ COPY --from=builder /out/scream /scream
 COPY --from=builder /out/tune-bridge /tune-bridge
 COPY --from=builder /out/libasound_module_pcm_oaat.so /libasound_module_pcm_oaat.so
 COPY --from=builder /out/libasound_module_pcm_cmsp.so /libasound_module_pcm_cmsp.so
-COPY --from=builder /out/libfix_stream0_dsd.so /libfix_stream0_dsd.so
 COPY --from=cxxruntime /out_libstdc++.so.6 /libstdc++.so.6

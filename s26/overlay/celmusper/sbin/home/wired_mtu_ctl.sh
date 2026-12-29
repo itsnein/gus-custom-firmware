@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# wired_mtu_ctl.sh — Wired Ethernet MTU viewer & configurator for CelMusperOS 6.0.0-custom
+# wired_mtu_ctl.sh — Wired Ethernet MTU viewer & configurator for CelMusperOS 6.0.x-custom
 #
 # Invoked via POST /api/action?action=/celmusper/sbin/home/wired_mtu_ctl.sh
 # Stdin JSON:

@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# multiapp_ctl.sh — Independent Music Service Controller for CelMusperOS 6.0.0-custom
+# multiapp_ctl.sh — Independent Music Service Controller for CelMusperOS 6.0.x-custom
 #
 # Invoked via POST /api/action?action=/celmusper/sbin/home/multiapp_ctl.sh
 # Stdin JSON:
