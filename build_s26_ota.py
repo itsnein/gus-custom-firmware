@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-build_s26_ota.py — Clean-from-Source S26 6.0.1 Custom OTA Firmware Builder
+build_s26_ota.py — Clean-from-Source S26 6.0.2 Custom OTA Firmware Builder
 
-Automatically downloads and SHA-512-verifies the official stock 6.0.1 (build 2279)
+Automatically downloads and SHA-512-verifies the official stock 6.0.2 (build 2282)
 OTA package (unless already cached in --stock-dir), stream-repacks rootfs.tar.xz
 in memory (preserving 100% of original Linux UIDs, GIDs, permissions, symlinks,
 hardlinks, and device nodes), and outputs a ready-to-serve custom OTA package
-with 1-click official rollback (inner build 2278 < stock 2279).
+with 1-click official rollback (inner build 2281 < stock 2282).
 """
 
 import argparse
@@ -21,14 +21,14 @@ import urllib.request
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
-DEFAULT_STOCK_DIR = ROOT_DIR / "cache" / "stock_s26_2279"
+DEFAULT_STOCK_DIR = ROOT_DIR / "cache" / "stock_s26_2282"
 DEFAULT_BINS_DIR = ROOT_DIR / "build" / "bins" / "s26"
 OVERLAY_DIR = ROOT_DIR / "s26" / "overlay"
 
 OFFICIAL_BASE = "http://www.celaudio.com/firmware/S26"
 PINNED_STOCK_SHA512 = {
-    "rootfs.tar.gz": "bb1279727d19b065c155d4bd641d56c5756e052fb22efdcb4c4395405af4564513011df649b35f0fc86e2cc857f3097feffcb939357b58e80842d8c5e07b245d",
-    "install.tar.gz": "dcbe64fbee2b54a843d01a7a2cd8a26897d83c80e0dc0ce69c677e284edbadc80729e5f3667118a2f82848b764ca9bb282326a4fe8a4d6f90d294e4c7c9063e1",
+    "rootfs.tar.gz": "4cb6ea13b0ae9322232d86f983a8d8b859c6a7f4c1064c8fb1fc5934085bde0f968bc14114b12198e58ef42f002a46fa68819095433fc660eeb798bdcb2e0e78",
+    "install.tar.gz": "1fe32f004228ea433c75e9a2f0d1d837ed751ace1b9f454f2c82403303389e97eb2289144cf2fc423cc7b8e50c09db87e8a908a758a4dbddbd13fe87f68d72f4",
 }
 
 
@@ -67,10 +67,10 @@ def ensure_stock_files(stock_dir: Path) -> tuple[Path, Path]:
                 f"SHA-512 mismatch for stock {fname}!\n"
                 f"  expected: {expected_sha}\n"
                 f"  actual:   {actual_sha}\n"
-                "Official firmware may have been updated upstream; supply cached stock 2279 via --stock-dir."
+                "Official firmware may have been updated upstream; supply cached stock 2282 via --stock-dir."
             )
 
-    print("  Verified official stock 6.0.1 (build 2279) SHA-512 checksums.")
+    print("  Verified official stock 6.0.2 (build 2282) SHA-512 checksums.")
     with tarfile.open(stock_dir / "rootfs.tar.gz", "r:gz") as tg:
         for m in tg:
             if m.name.endswith("rootfs.tar.xz"):
@@ -116,19 +116,19 @@ def make_dirinfo(name: str, mode: int = 0o755) -> tarfile.TarInfo:
 
 def patch_index_html(raw: bytes, asset_ver: str) -> bytes:
     html = raw.decode("utf-8")
-    entry_target = '<script type="module" crossorigin src="/assets/index-yv2mK8Pl.js"></script>'
+    entry_target = '<script type="module" crossorigin src="/assets/index-DemzIvNT.js"></script>'
     if entry_target not in html:
-        raise RuntimeError("Could not locate index-yv2mK8Pl.js script tag in vue6/index.html")
+        raise RuntimeError("Could not locate index-DemzIvNT.js script tag in vue6/index.html")
     entry_replacement = (
         '    <script type="importmap">\n'
         '      {\n'
         '        "imports": {\n'
-        f'          "/assets/index-yv2mK8Pl.js": "/assets/index-yv2mK8Pl.js?v={asset_ver}",\n'
-        f'          "/assets/AppSettings-COofsJ7E.js": "/assets/AppSettings-COofsJ7E.js?v={asset_ver}"\n'
+        f'          "/assets/index-DemzIvNT.js": "/assets/index-DemzIvNT.js?v={asset_ver}",\n'
+        f'          "/assets/AppSettings-Bc26p0Jy.js": "/assets/AppSettings-Bc26p0Jy.js?v={asset_ver}"\n'
         '        }\n'
         '      }\n'
         '    </script>\n'
-        f'    <script type="module" crossorigin src="/assets/index-yv2mK8Pl.js?v={asset_ver}"></script>'
+        f'    <script type="module" crossorigin src="/assets/index-DemzIvNT.js?v={asset_ver}"></script>'
     )
     html = html.replace(entry_target, entry_replacement, 1)
     if "custom-multiapp.js" not in html:
@@ -158,12 +158,12 @@ def patch_vue_index_js(raw: bytes, asset_ver: str) -> bytes:
     lock_target = 'a.isLocked&&e.path.startsWith("/player")'
     if lock_target in text:
         text = text.replace(lock_target, "false", 1)
-    app_settings_target = '"./AppSettings-COofsJ7E.js"'
+    app_settings_target = '"./AppSettings-Bc26p0Jy.js"'
     if app_settings_target not in text:
-        raise RuntimeError("Could not locate AppSettings-COofsJ7E.js import in vue6 index.js")
+        raise RuntimeError("Could not locate AppSettings-Bc26p0Jy.js import in vue6 index.js")
     text = text.replace(
         app_settings_target,
-        f'"./AppSettings-COofsJ7E.js?v={asset_ver}"',
+        f'"./AppSettings-Bc26p0Jy.js?v={asset_ver}"',
         1,
     )
     return text.encode("utf-8")
@@ -677,12 +677,12 @@ def stream_repack_rootfs(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build custom S26 6.0.1 OTA firmware from source")
-    parser.add_argument("--build", default="2282", help="OTA server build number (default: 2282)")
+    parser = argparse.ArgumentParser(description="Build custom S26 6.0.2 OTA firmware from source")
+    parser.add_argument("--build", default="228201", help="OTA server build number (default: 228201)")
     parser.add_argument(
         "--rootfs-build",
-        default="2278",
-        help="Inner rootfs build number (default: 2278, < stock 2279 for 1-click official rollback)",
+        default="2281",
+        help="Inner rootfs build number (default: 2281, < stock 2282 for 1-click official rollback)",
     )
     parser.add_argument("--version", default="", help="Display version string")
     parser.add_argument("--stock-dir", default=str(DEFAULT_STOCK_DIR), help="Stock OTA cache directory")
@@ -690,7 +690,7 @@ def main() -> int:
     parser.add_argument("--output", default="", help="Output directory (default: dist/s26-custom-build<build>)")
     args = parser.parse_args()
 
-    version_str = args.version or f"CelMusperOS@S 6.0.1-custom-public (build {args.build})"
+    version_str = args.version or f"CelMusperOS@S 6.0.2-custom-public (build {args.build})"
     bins_dir = Path(args.bins_dir)
     for req_bin in (
         "scream",
@@ -709,7 +709,7 @@ def main() -> int:
     s26_dir = out_root / "firmware" / "S26"
     s26_dir.mkdir(parents=True, exist_ok=True)
 
-    print("=== Building S26 Custom OTA (6.0.1) ===")
+    print("=== Building S26 Custom OTA (6.0.2) ===")
     print(f"  OTA Build:    {args.build}")
     print(f"  Rootfs Build: {args.rootfs_build}")
     print(f"  Version:      {version_str}")
@@ -731,8 +731,8 @@ def main() -> int:
     }
     transforms = {
         "./celmusper/share/celmusper/vue6/index.html": lambda raw: patch_index_html(raw, asset_ver),
-        "./celmusper/share/celmusper/vue6/assets/index-yv2mK8Pl.js": lambda raw: patch_vue_index_js(raw, asset_ver),
-        "./celmusper/share/celmusper/vue6/assets/AppSettings-COofsJ7E.js": patch_vue_appsettings_js,
+        "./celmusper/share/celmusper/vue6/assets/index-DemzIvNT.js": lambda raw: patch_vue_index_js(raw, asset_ver),
+        "./celmusper/share/celmusper/vue6/assets/AppSettings-Bc26p0Jy.js": patch_vue_appsettings_js,
         "./celmusper/etc.default/celmusperos.conf": patch_celmusperos_conf_default,
         "./celmusper/sbin/utils/musicapps_all_start.sh": patch_musicapps_all_start,
         "./celmusper/sbin/home/staticnetwork_switch.sh": patch_staticnetwork_switch,
@@ -799,8 +799,8 @@ def main() -> int:
     (s26_dir / "musicapps_version").write_text("3\n", encoding="utf-8")
 
     features = [
-        "• Rebased onto official CelMusperOS@S 6.0.1 (build 2279): includes native DSD USB stream0 fix, production Qobuz Connect, CelCast Fixed/Software volume mode, USB DAC hot-plug/disconnect fixes, non-repeating shuffle, folder-aware album splitting & genre filtering, and NAS auto-reconnect",
-        "• Added native Tune Server support (NO Docker): on-device SHA-256 verified Install/Update (Standard & Diretta editions + offline tarball install), live Disk <-> RAM (/tmp) switching, configurable TuneData & TuneBackups, online SQLite Backup/Restore, DB Reset, Rescan & Web UI (:8888)",
+        "• Rebased onto official CelMusperOS@S 6.0.2 (build 2282): includes official OTA 30s timeout fix, hardened A/B slot commit verification, plus all 6.0.1 fixes (native DSD USB stream0 fix, production Qobuz Connect, CelCast Fixed/Software volume mode, USB DAC hot-plug fixes, non-repeating shuffle, folder-aware album splitting & genre filtering, and NAS auto-reconnect)",
+        "• Added native Tune Server support (NO Docker): on-device SHA-256 verified Install/Update (Standard & Diretta editions + offline tarball install), live Disk <-> RAM (/tmp) switching, live running version detection (:8888 health API), configurable TuneData & TuneBackups, online SQLite Backup/Restore, DB Reset, Rescan & Web UI (:8888)",
         "• Added opt-in Roon Telemetry & Remote-Push Privacy toggle (-nopush=1, disable Sentry, DeviceMap & 60s event analytics) for both Roon Server and Roon Bridge",
         "• Built-in Roon Server virtual ALSA host drivers for remote OAAT (with Web UI FEC overhead 0%/6.25%/12.5%/25% & Max PCM 24/32-bit controls) and CMSP v2 endpoints + Web UI toggle for Uncompressed Raw PCM RAAT streaming",
         "• Added real-time core-affinity & IRQ isolation (Core 0 NIC vs dedicated audio core) for S26 OAAT & CelMusper Transport endpoints",
@@ -808,12 +808,12 @@ def main() -> int:
         "• Bundled open-source Scream (ALSA) and OAAT (Tune Bridge v0.2.9) with inline Web UI configuration",
         "• Live no-reboot Roon Server Disk <-> RAM switching",
         "• Direct access to service settings pages regardless of active app",
-        "• Enabled services automatically persist and restart cleanly after reboot (synchronized with 6.0.1 boot endpoint_restore + graceful shutdown WAL flush)",
+        "• Enabled services automatically persist and restart cleanly after reboot (synchronized with 6.0.x boot endpoint_restore + graceful shutdown WAL flush)",
         "• Added Wired Ethernet MTU configuration under Network settings",
         "• Default Roon Bridge to Disk mode so updates survive reboots",
         "• Fixed Static/DHCP DNS bug (clears stale static /etc/resolv.conf on switch to DHCP, applies edited DNS live when Static mode is active, and leaves stopped UPnP Server off)",
-        "• Fixed OTA installer 30s CGI timeout on slow links / Windows Docker NAT",
-        "• Easy rollback: check for updates from www.celaudio.com to restore official 6.0.1 (build 2279)",
+        "• Keeps 30s CGI timeout guard in install.sh for seamless upgrades from 6.0.0-custom / 6.0.1-custom",
+        "• Easy rollback: check for updates from www.celaudio.com to restore official 6.0.2 (build 2282)",
     ]
     note = f"{version_str}\n\n" + "\n".join(features) + "\n"
     for fname in ("releasenote", "releasenote_en", "releasenote_cn"):

@@ -238,8 +238,13 @@ detect_running_info() {
             /tmp/TuneServer/*) ts_exec_mode="ram" ;;
             *)                 ts_exec_mode="disk" ;;
         esac
-        if curl -sf --max-time 1 "http://127.0.0.1:${ts_port}/api/v1/system/health" >/dev/null 2>&1 || \
-           curl -sf --max-time 1 "http://127.0.0.1:${ts_port}/" >/dev/null 2>&1; then
+        local _h _live_ver
+        _h=$(curl -sf --max-time 1 "http://127.0.0.1:${ts_port}/api/v1/system/health" 2>/dev/null || true)
+        if [ -n "$_h" ]; then
+            ts_health="ok"
+            _live_ver=$(printf '%s' "$_h" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+            [ -n "$_live_ver" ] && ts_inst_ver="$_live_ver"
+        elif curl -sf --max-time 1 "http://127.0.0.1:${ts_port}/" >/dev/null 2>&1; then
             ts_health="ok"
         else
             ts_health="starting"
