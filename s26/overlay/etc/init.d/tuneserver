@@ -203,6 +203,8 @@ start_service() {
     export TUNE_PLUGINS_DIRS="${EXEC_DIR}/plugins"
     export TUNE_PLUGINS_DATA_DIR="${data_dir}/plugins_data"
     export TUNE_OPEN_BROWSER="false"
+    mkdir -p /tmp/tune-state 2>/dev/null || true
+    export XDG_STATE_HOME="/tmp/tune-state"
     export RUST_LOG="${log_level:-info}"
     export PATH="${EXEC_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     if [ -d /celmusper/lib/tune ]; then

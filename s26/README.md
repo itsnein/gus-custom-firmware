@@ -1,20 +1,20 @@
-# S26 — 6.0.1 Custom Public Firmware
+# S26 — 6.0.2 Custom Public Firmware
 
-A transparent, community-developed patch of official **6.0.1 (`build 2279`)** for the S26, built cleanly from source via https://github.com/itsnein/gus-custom-firmware.
+A transparent, community-developed patch of official **6.0.2 (`build 2282`)** for the S26, built cleanly from source via https://github.com/itsnein/gus-custom-firmware.
 
 > [!IMPORTANT]
-> **Required Baseline Firmware:** Upgrading is supported **only from official `6.0.0` (`build 2273`), official `6.0.1` (`build 2279`), or an existing `6.0.x-custom` build**. If your S26 is still on `4.x` or `5.1.x`, update to official `6.0.1` from `www.celaudio.com` first (`ota_server.py` automatically hides this custom update on older firmwares).
+> **Required Baseline Firmware:** Upgrading is supported **only from official `6.0.0` (`build 2273`), `6.0.1` (`build 2279`), `6.0.2` (`build 2282`), or an existing `6.0.x-custom` build**. If your S26 is still on `4.x` or `5.1.x`, update to official `6.0.2` from `www.celaudio.com` first (`ota_server.py` automatically hides this custom update on older firmwares).
 
-- **Zero stock compiled binaries modified** — all unchanged files in `rootfs.tar.xz` are byte-for-byte identical to official stock `2279`. All 5 added binaries (`scream`, `tune-bridge` v0.2.9, `libasound_module_pcm_oaat.so`, `libasound_module_pcm_cmsp.so`, and private GCC 14 `libstdc++.so.6` under `/celmusper/lib/tune/` for Tune Server Diretta Edition) are open-source components built/sourced cleanly inside Docker (SHA-256 and upstream links listed in `diff_report.html` and `THIRD_PARTY_LICENSES.md`).
+- **Zero stock compiled binaries modified** — all unchanged files in `rootfs.tar.xz` are byte-for-byte identical to official stock `2282`. All 5 added binaries (`scream`, `tune-bridge` v0.2.9, `libasound_module_pcm_oaat.so`, `libasound_module_pcm_cmsp.so`, and private GCC 14 `libstdc++.so.6` under `/celmusper/lib/tune/` for Tune Server Diretta Edition) are open-source components built/sourced cleanly inside Docker (SHA-256 and upstream links listed in `diff_report.html` and `THIRD_PARTY_LICENSES.md`).
 - **Zero SSH / password / kernel changes** — open [`diff_report.html`](./diff_report.html) in any browser to inspect every single line changed.
 - **No SSH access required to install** — installs cleanly through the built-in Web UI updater into the inactive A/B slot.
-- **1-Click Official Rollback** — inner rootfs build is `2278` (< official `2279`), so stopping Docker and clicking **Check for Update** restores 100% official stock 6.0.1 directly from `www.celaudio.com`.
+- **1-Click Official Rollback** — inner rootfs build is `2281` (< official `2282`), so stopping Docker and clicking **Check for Update** restores 100% official stock 6.0.2 directly from `www.celaudio.com`.
 
 ---
 
-## What's Changed (vs. Official Stock 6.0.1 build 2279)
+## What's Changed (vs. Official Stock 6.0.2 build 2282)
 
-*(Includes all official stock `6.0.1` fixes natively — including CelMusper Native DSD Direct USB `stream0` parsing, official production Qobuz Connect, CelCast Fixed/Software volume mode, USB DAC hot-plug/disconnect fixes, non-repeating shuffle, folder-aware album splitting & genre filtering, and NAS auto-reconnect — so our former Qobuz Connect and DSD shim patches were cleanly dropped.)*
+*(Includes all official stock `6.0.2` & `6.0.1` fixes natively — including official OTA 30s timeout fix, hardened A/B slot commit, CelMusper Native DSD Direct USB `stream0` parsing, official production Qobuz Connect, CelCast Fixed/Software volume mode, USB DAC hot-plug/disconnect fixes, non-repeating shuffle, folder-aware album splitting & genre filtering, and NAS auto-reconnect.)*
 
 1. **Native Tune Server Support (No Docker)** — adds an independent **Tune Server** service toggle and a dedicated **Tune Server** settings page (`/celmusperos/apps/tune`) with on-device SHA-256 verified **Install / Update** directly from `download.tune.audio` (supporting both **Standard** and **Diretta Edition** x86_64 builds, plus offline `.tar.gz` installation from `disk0`), live no-reboot **Disk (`/musicapps/TuneServer`) ↔ RAM (`/tmp/TuneServer`)** switching, configurable `TuneData` & `TuneBackups` directories, online WAL-safe `sqlite3` **Backup / Restore**, **Initialize / Reset DB**, **Rescan Library**, log viewer, and a direct **`Open UI (:8888) ↗`** shortcut. Proprietary Tune binaries are never bundled into this firmware image.
 2. **Roon Telemetry & Remote-Push Privacy Control** — opt-in toggle under **Roon Server** settings (`/celmusperos/apps/roon`) passing Roon's built-in CLI flags (`-nopush=1`, Sentry disabled, DeviceMap & 60s event analytics diverted to loopback) to both **Roon Server** and **Roon Bridge** with live `/proc/<pid>/cmdline` verification.
@@ -28,7 +28,7 @@ A transparent, community-developed patch of official **6.0.1 (`build 2279`)** fo
 10. **Wired Ethernet MTU Setting** — added under **Network** settings (`1500` / `4096` / `9000` presets + custom `1280–9000`, applied live & saved across reboots).
 11. **Roon Bridge Disk Mode Default** (`roon_bridge_position=0`) — so Roon Bridge self-updates survive reboots.
 12. **OTA 30s CGI Timeout & Static/DHCP Network / DNS Fixes** — detaches `install.sh` stdio so upgrades never hit the 30s Web UI timeout on slow Wi-Fi / Windows Docker NAT, only restarts `UPnP Server` if it was already running, tags & clears `/etc/resolv.conf` cleanly on Static ↔ DHCP switches (so stale static DNS never sticks until reboot), and applies edited Static DNS/IP live when Static Network is already active.
-13. **1-Click Official Rollback** — inner rootfs build `2278` restores official stock `2279` anytime from `www.celaudio.com`.
+13. **1-Click Official Rollback** — inner rootfs build `2281` restores official stock `2282` anytime from `www.celaudio.com`.
 
 ---
 
@@ -50,7 +50,7 @@ To rebuild the entire firmware package completely from upstream Git sources + of
 
 ## Step 2: Install on Your S26 (Zero SSH)
 
-> **Prerequisites & Baseline Safeguard:** Your S26 must already be on **official `6.0.0 (build 2273)`, official `6.0.1 (build 2279)`, or an existing `6.0.x-custom` build**, and your PC/Mac must be on the **same LAN subnet** with **Docker Desktop** (or Docker Engine) running. If your S26 is still on `4.x` or `5.1.x`, update to official `6.0.1` from `www.celaudio.com` first (`ota_server.py` automatically hides this custom update on older firmwares).
+> **Prerequisites & Baseline Safeguard:** Your S26 must already be on **official `6.0.0 (2273)`, `6.0.1 (2279)`, `6.0.2 (2282)`, or an existing `6.0.x-custom` build**, and your PC/Mac must be on the **same LAN subnet** with **Docker Desktop** (or Docker Engine) running. If your S26 is still on `4.x` or `5.1.x`, update to official `6.0.2` from `www.celaudio.com` first (`ota_server.py` automatically hides this custom update on older firmwares).
 
 ### 1. Start the Local OTA + DNS Server
 
@@ -69,7 +69,7 @@ Find your PC/Mac's LAN IP address (for example `192.168.1.50`), open a terminal 
 Quick check (optional):
 ```bash
 curl "http://localhost/firmware/S26/build?selftest=1"
-# Expected output: 2282 (on Windows PowerShell use: curl.exe)
+# Expected output: 228201 (on Windows PowerShell use: curl.exe)
 ```
 
 ### 2. Point Your S26's Temporary DNS to Your PC/Mac
@@ -80,7 +80,7 @@ curl "http://localhost/firmware/S26/build?selftest=1"
 ### 3. Run System Upgrade
 
 1. Open S26 Web UI → **System Upgrade → Check for Update**.
-2. Confirm it shows **`6.0.1-custom-public (build 2282)`**.
+2. Confirm it shows **`6.0.2-custom-public (build 228201)`**.
 3. Click **Upgrade** → wait for **Upgrade Complete** → click **Reboot**.
 
 ### 4. Stop Docker
@@ -91,10 +91,10 @@ docker compose down
 
 ---
 
-## How to Roll Back to Official Stock 6.0.1 (`build 2279`)
+## How to Roll Back to Official Stock 6.0.2 (`build 2282`)
 
 No Docker and no SSH required:
 1. Run `docker compose down` and ensure your S26 is back on normal DHCP/router DNS.
 2. Open S26 Web UI → **System Upgrade → Check for Update**.
-3. Official `www.celaudio.com` will offer official **6.0.1 (`build 2279`)** (`2279 > 2278`).
-4. Click **Upgrade → Reboot** to restore 100% official stock 6.0.1.
+3. Official `www.celaudio.com` will offer official **6.0.2 (`build 2282`)** (`2282 > 2281`).
+4. Click **Upgrade → Reboot** to restore 100% official stock 6.0.2.

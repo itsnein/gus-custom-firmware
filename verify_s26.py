@@ -2,7 +2,7 @@
 """
 verify_s26.py — Transparent Audit & HTML Diff Report Generator for S26 6.0.1
 
-Compares a custom S26 6.0.1 OTA package against official stock 6.0.1 (build 2279).
+Compares a custom S26 6.0.2 OTA package against official stock 6.0.2 (build 2282).
 """
 
 import argparse
@@ -192,8 +192,8 @@ def format_diff_lines(old_bytes: bytes, new_bytes: bytes, name: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify custom S26 6.0.1 OTA against official stock 2279")
-    parser.add_argument("--stock-dir", default=str(ROOT_DIR / "cache" / "stock_s26_2279"))
+    parser = argparse.ArgumentParser(description="Verify custom S26 6.0.2 OTA against official stock 2282")
+    parser.add_argument("--stock-dir", default=str(ROOT_DIR / "cache" / "stock_s26_2282"))
     parser.add_argument("--custom-dir", default="./firmware/S26")
     parser.add_argument("--html-out", default="./diff_report.html")
     args = parser.parse_args()
@@ -250,7 +250,7 @@ def main() -> int:
 
         page = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>S26 6.0.1 Custom Firmware — Audit &amp; Diff Report vs Stock 2279</title>
+<title>S26 6.0.2 Custom Firmware — Audit &amp; Diff Report vs Stock 2282</title>
 <style>
   body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f1117; color: #e5e7eb; margin: 0; padding: 28px; line-height: 1.5; }}
   .wrap {{ max-width: 1120px; margin: 0 auto; }}
@@ -280,9 +280,9 @@ def main() -> int:
   .diff-line.ctx {{ color: #cbd5e1; }}
   pre.code-box {{ white-space: pre; color: #e2e8f0; max-height: 460px; overflow: auto; }}
 </style></head><body><div class="wrap">
-  <h1>S26 6.0.1 Custom Firmware — Audit &amp; Diff Report</h1>
+  <h1>S26 6.0.2 Custom Firmware — Audit &amp; Diff Report</h1>
   <div class="subtitle">
-    Full byte-for-byte comparison against official stock <code>6.0.1 (build 2279)</code>.
+    Full byte-for-byte comparison against official stock <code>6.0.2 (build 2282)</code>.
     Zero stock compiled binaries, zero credentials (<code>/etc/shadow</code>), and zero kernel files were modified.
     All {added_bin_count} added binaries are open-source audio endpoints built from pinned Git commits.
   </div>

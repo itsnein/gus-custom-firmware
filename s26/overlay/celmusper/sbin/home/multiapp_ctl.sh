@@ -238,6 +238,12 @@ emit_status() {
         _p=$(sed -n 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' /musicapps/celmusper/etc/tuneserver.conf | tail -n 1)
         [ -n "$_p" ] && ts_port="$_p"
     fi
+    if [ "$ts_act" = "true" ]; then
+        local _h _lv
+        _h=$(curl -sf --max-time 1 "http://127.0.0.1:${ts_port}/api/v1/system/health" 2>/dev/null || true)
+        _lv=$(printf '%s' "$_h" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+        [ -n "$_lv" ] && ts_ver="$_lv"
+    fi
 
     cat <<EOF
 {

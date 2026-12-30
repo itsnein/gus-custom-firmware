@@ -5,8 +5,8 @@ ota_server.py — Baseline-Guarded Local OTA HTTP Server for gus-custom-firmware
 Serves custom OTA files under /firmware/<MODEL>/... ONLY when the requesting
 device is confirmed to be running an eligible baseline firmware:
   - S26:
-      * Official stock 6.0.0 (build 2273) or 6.0.1 (build 2279), OR
-      * Existing custom 6.0.x firmware (-custom / inner build 2272 or 2278)
+      * Official stock 6.0.0 (build 2273), 6.0.1 (build 2279), or 6.0.2 (build 2282), OR
+      * Existing custom 6.0.x firmware (-custom / inner build 2272, 2278, or 2281)
   - R30 / X30 / R26II / X26III / DR80 (mapped to firmware/GDAC):
       * Official stock 5.1.0 (build 2267), OR
       * Existing custom 5.1.0 firmware (-custom / inner build 2266)
@@ -54,10 +54,10 @@ class BaselineRule:
 MODEL_RULES: dict[str, BaselineRule] = {
     "S26": BaselineRule(
         folder="S26",
-        required_versions=("6.0.0", "6.0.1"),
-        allowed_stock_builds=frozenset({"2273", "2279"}),
-        allowed_custom_builds=frozenset({"2272", "2278"}),
-        human_requirement="official 6.0.0 (build 2273), official 6.0.1 (build 2279), or existing 6.0.x-custom",
+        required_versions=("6.0.0", "6.0.1", "6.0.2"),
+        allowed_stock_builds=frozenset({"2273", "2279", "2282"}),
+        allowed_custom_builds=frozenset({"2272", "2278", "2281"}),
+        human_requirement="official 6.0.0 (2273), 6.0.1 (2279), 6.0.2 (2282), or existing 6.0.x-custom",
     ),
     "R30": BaselineRule(
         folder="GDAC",
